@@ -1,7 +1,7 @@
 {
-  "background": "#f6f5dd",
-  "foreground": "#23372b",
-  "selection": "#dcdcb4",
+  "background": "#e4efe8",
+  "foreground": "#13261d",
+  "selection": "#bcd8c7",
   "cursor": "#2f6f55",
   "ansi": [
     "#23372b",
@@ -22,8 +22,8 @@
     "#111c18"
   ],
   "colors": {
-    "accent": "#3d7a5e",
-    "chrome": "#efeed2",
-    "canvas": "#e9e8ca"
+    "accent": "#2f7a5a",
+    "chrome": "#d3e6da",
+    "canvas": "#c6ddcf"
   }
 }

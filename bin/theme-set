@@ -93,4 +93,8 @@ PY
   fi
 fi
 
+# herdr (desktop app and terminal): derive its theme from the palette.
+# The helper skips whichever herdr isn't installed.
+"$REPO_DIR/bin/omacosy-herdr-theme" "$THEMES_DIR/$NAME" || true
+
 echo "theme: $NAME"

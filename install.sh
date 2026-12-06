@@ -359,7 +359,7 @@ link "$REPO_DIR/config/aerospace"    "$HOME/.config/aerospace"
 # ghostty reads this AND its Application Support config, so personal
 # settings there survive
 link "$REPO_DIR/config/ghostty"      "$HOME/.config/ghostty"
-# OmniWM trial (this branch): settings are canonical TOML, live-reloaded
+# OmniWM trial (this branch): settings are Luau since 0.9, live-reloaded
 link "$REPO_DIR/config/omniwm"       "$HOME/.config/omniwm"
 
 # Karabiner is COPIED, not symlinked: its background services can't read

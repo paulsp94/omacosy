@@ -5,3 +5,7 @@
 /omacosy-ffm.app/
 config/apps.local.conf
 config/aerospace/aerospace.toml
+# OmniWM 0.9 writes its live settings here through the symlink to
+# ~/.config/omniwm. The tracked settings.toml is the 0.8 seed that a
+# first launch converts once.
+config/omniwm/settings.luau

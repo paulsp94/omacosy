@@ -1968,10 +1968,12 @@ extension String {
 
 // --- cheatsheet (Super+K) --------------------------------------------------
 // Rendered from the LIVE config of whichever WM is running — aerospace.toml
-// or OmniWM's settings.toml — never from a list kept here: a cheatsheet
+// or OmniWM's settings.luau (settings.toml on 0.8) — never from a list
+// kept here: a cheatsheet
 // that can disagree with the keys is worse than no cheatsheet. The
 // config's own section comments become the headings, so the grouping is
-// the author's rather than a second opinion about it.
+// the author's rather than a second opinion about it. OmniWM 0.9's file
+// has no comments, so there the action id supplies the group.
 
 struct CheatEntry {
     let group: String
@@ -2116,6 +2118,7 @@ func humanizeOmniId(_ id: String) -> String {
 func omniGroup(_ id: String) -> String {
     let h = String(id.split(separator: ".").first ?? "")
     if h.lowercased().contains("workspace") { return "Workspaces" }
+    if h == "undo" || h == "redo" { return "Layout & columns" }
     if h.hasPrefix("focus") { return "Focus" }
     if h.hasPrefix("move") || h.hasPrefix("summon") { return "Move" }
     if h.contains("Span") || h.hasPrefix("resize") || h.hasPrefix("balance")
@@ -2125,11 +2128,82 @@ func omniGroup(_ id: String) -> String {
     return "System"
 }
 
+// OmniWM 0.9 keeps its settings in settings.luau; 0.8 and earlier used
+// settings.toml. The Luau file wins when both exist, which is the state an
+// upgrade leaves behind.
+func omniwmSettingsPath() -> String {
+    let dir = "\(NSHomeDirectory())/.config/omniwm"
+    let luau = "\(dir)/settings.luau"
+    if FileManager.default.fileExists(atPath: luau) { return luau }
+    return "\(dir)/settings.toml"
+}
+
+// The contents of a Luau string literal, without the quotes or the comma
+// that ends a table field.
+func luauQuoted(_ raw: String) -> String {
+    var s = raw.trimmingCharacters(in: .whitespaces)
+    if s.hasSuffix(",") { s.removeLast(); s = s.trimmingCharacters(in: .whitespaces) }
+    guard s.first == "\"", s.hasSuffix("\""), s.count >= 2 else { return "" }
+    var out = ""
+    var escaped = false
+    for c in s.dropFirst().dropLast() {
+        if escaped {
+            out.append(c == "n" ? "\n" : c)
+            escaped = false
+        } else if c == "\\" {
+            escaped = true
+        } else {
+            out.append(c)
+        }
+    }
+    return out
+}
+
+// `hotkeys` out of settings.luau: one record per action, with `binding` and
+// `id` in either order. Unlike the TOML file it carries no comments, so the
+// group comes from the action id alone.
+func omniwmCheatEntriesLuau(_ text: String) -> [CheatEntry] {
+    var entries: [CheatEntry] = []
+    var inHotkeys = false
+    var binding = ""
+    var id = ""
+    func flush() {
+        // "Unassigned" is not a key. "Default" means the app's own key for a
+        // context (the palette's arrows, for one), so it is not a chord the
+        // sheet can name. Both stay out.
+        if !binding.isEmpty, binding != "Unassigned", binding != "Default", !id.isEmpty {
+            entries.append(CheatEntry(
+                group: omniGroup(id), key: prettyOmniKey(binding),
+                action: humanizeOmniId(id)))
+        }
+        binding = ""
+        id = ""
+    }
+    for raw in text.split(separator: "\n", omittingEmptySubsequences: false) {
+        let line = raw.trimmingCharacters(in: .whitespaces)
+        if !inHotkeys {
+            if line.hasPrefix("hotkeys = {") { inHotkeys = true }
+            continue
+        }
+        let indent = raw.prefix { $0 == " " }.count
+        if line == "}" || line == "}," {
+            if indent <= 4 { break }        // the end of the hotkeys table
+            flush()                         // the end of one record
+            continue
+        }
+        guard line.hasPrefix("binding = ") || line.hasPrefix("id = ") else { continue }
+        guard let eq = line.firstIndex(of: "=") else { continue }
+        let value = line[line.index(after: eq)...].trimmingCharacters(in: .whitespaces)
+        if line.hasPrefix("binding = ") { binding = luauQuoted(value) }
+        else { id = luauQuoted(value) }
+    }
+    flush()
+    return entries
+}
+
 // [[hotkeys]] tables out of OmniWM's settings.toml: a binding string and
 // an action id per table, in either order.
-func omniwmCheatEntries() -> [CheatEntry] {
-    let path = "\(NSHomeDirectory())/.config/omniwm/settings.toml"
-    guard let text = try? String(contentsOfFile: path, encoding: .utf8) else { return [] }
+func omniwmCheatEntriesToml(_ text: String) -> [CheatEntry] {
     var entries: [CheatEntry] = []
     var group = ""
     var lastWasComment = false
@@ -2187,6 +2261,15 @@ func omniwmCheatEntries() -> [CheatEntry] {
         if key == "binding" { binding = v } else if key == "id" { id = v }
     }
     flush()
+    return entries
+}
+
+func omniwmCheatEntries() -> [CheatEntry] {
+    let path = omniwmSettingsPath()
+    guard let text = try? String(contentsOfFile: path, encoding: .utf8) else { return [] }
+    var entries = path.hasSuffix(".luau")
+        ? omniwmCheatEntriesLuau(text)
+        : omniwmCheatEntriesToml(text)
     // derived groups arrive interleaved (switch/move alternate per
     // workspace) — order them section by section, keeping in-group
     // order (index tiebreak kept explicit rather than leaning on
@@ -2394,7 +2477,10 @@ func toggleCheatsheet() {
     if cheatWindow != nil { hideCheatsheet(); return }
     let entries = cheatEntries()
     guard !entries.isEmpty else {
-        tlog("cheatsheet: no bindings parsed from \(omniwmActive() ? "omniwm settings.toml" : "aerospace.toml")")
+        let file = omniwmActive()
+            ? (omniwmSettingsPath() as NSString).lastPathComponent
+            : "aerospace.toml"
+        tlog("cheatsheet: no bindings parsed from \(file)")
         return
     }
     let view = CheatsheetView(frame: .zero)

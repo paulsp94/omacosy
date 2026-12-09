@@ -72,9 +72,12 @@ fi
 
 # OmniWM draws the focus border while it is the window manager (our
 # ring clips at screen edges there — no outer gaps). Its color lives in
-# settings.toml as 0-1 floats; write the theme's ACTIVE_COLOR
-# (0xAARRGGBB) into it — OmniWM live-reloads, so this recolors at once.
-OMNIWM_SETTINGS="$HOME/.config/omniwm/settings.toml"
+# settings.luau since 0.9 and in settings.toml on 0.8, as 0-1 floats;
+# write the theme's ACTIVE_COLOR (0xAARRGGBB) into it — OmniWM
+# live-reloads, so this recolors at once. The Luau file wins when both
+# exist, which is the state an upgrade leaves behind.
+OMNIWM_SETTINGS="$HOME/.config/omniwm/settings.luau"
+[ -f "$OMNIWM_SETTINGS" ] || OMNIWM_SETTINGS="$HOME/.config/omniwm/settings.toml"
 if [ -f "$OMNIWM_SETTINGS" ] && [ -f "$THEMES_DIR/$NAME/borders.sh" ]; then
   ACTIVE="$(grep -o 'ACTIVE_COLOR=0x[0-9a-fA-F]*' "$THEMES_DIR/$NAME/borders.sh" | head -1 | cut -d= -f2)"
   if [ -n "$ACTIVE" ]; then
@@ -84,11 +87,25 @@ path, argb = sys.argv[1], sys.argv[2]
 v = int(argb, 16)
 r, g, b = (v >> 16 & 0xFF) / 255, (v >> 8 & 0xFF) / 255, (v & 0xFF) / 255
 t = open(path).read()
-sec = re.search(r'\[borders\.color\]\n(?:[a-z]+ = [0-9.]+\n)+', t)
-if sec:
-    new = f"[borders.color]\nalpha = 1.0\nblue = {b}\ngreen = {g}\nred = {r}\n"
-    t = t[:sec.start()] + new + t[sec.end():]
-    open(path, 'w').write(t)
+
+def num(x):
+    return str(int(x)) if x == int(x) else repr(x)
+
+if path.endswith('.luau'):
+    sec = re.search(r'(borders\s*=\s*\{.*?\bcolor\s*=\s*\{)(.*?)(\n\s*\},)', t, re.S)
+    if sec:
+        body = sec.group(2)
+        for key, val in (('alpha', 1.0), ('blue', b), ('green', g), ('red', r)):
+            body = re.sub(rf'(\b{key}\s*=\s*)[0-9.]+',
+                          lambda m, val=val: m.group(1) + num(val), body)
+        t = t[:sec.start(2)] + body + t[sec.end(2):]
+        open(path, 'w').write(t)
+else:
+    sec = re.search(r'\[borders\.color\]\n(?:[a-z]+ = [0-9.]+\n)+', t)
+    if sec:
+        new = f"[borders.color]\nalpha = 1.0\nblue = {b}\ngreen = {g}\nred = {r}\n"
+        t = t[:sec.start()] + new + t[sec.end():]
+        open(path, 'w').write(t)
 PY
   fi
 fi

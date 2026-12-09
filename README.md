@@ -459,12 +459,22 @@ Each theme ships omarchy's full wallpaper set. `Super+Shift+B` (or
 image you like. Switching themes restarts at the theme's first
 wallpaper.
 
+[herdr](https://herdr.dev) follows along when it's installed. For the
+desktop app, `theme-set` writes `~/.config/herdr-app/themes/omacosy.json`
+from the palette and selects it in the open window (if the window was
+closed, pick **omacosy** in herdr's theme settings once). A theme with a
+`herdr-light.json` also gets `omacosy-light` for macOS light mode;
+the others fall back to herdr's `paper`. For terminal herdr, it rewrites
+the `[theme.custom]` table in `~/.config/herdr/config.toml` and reloads
+the server.
+
 Themes: `tokyo-night`, `catppuccin`, `gruvbox`, `osaka-jade`. Each
 `themes/<name>/` holds `colors.toml` (omarchy's 22-color palette),
 `sketchybar.sh` / `borders.sh` (bar and ring colors; the file keeps its
 omarchy name and format, and the ring uses the theme accent, omarchy's
-own convention), and `backgrounds/` (wallpapers from omarchy's
-MIT-licensed theme packs). Copy a directory to add one.
+own convention), `backgrounds/` (wallpapers from omarchy's
+MIT-licensed theme packs) and, optionally, `herdr-light.json` (a light
+variant for herdr; `osaka-jade` has one). Copy a directory to add one.
 
 ## Tiling: dwindle
 

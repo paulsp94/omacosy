@@ -2125,14 +2125,18 @@ func omniGroup(_ id: String) -> String {
     return "System"
 }
 
-// [[hotkeys]] tables out of OmniWM's settings.toml: a binding string and
-// an action id per table, in either order.
+// Hotkey entries out of OmniWM's settings.luau (0.9+) or settings.toml
+// (older): a binding string and an action id per entry, in either order.
 func omniwmCheatEntries() -> [CheatEntry] {
-    let path = "\(NSHomeDirectory())/.config/omniwm/settings.toml"
+    let dir = "\(NSHomeDirectory())/.config/omniwm"
+    let luauPath = "\(dir)/settings.luau"
+    let isLuau = FileManager.default.fileExists(atPath: luauPath)
+    let path = isLuau ? luauPath : "\(dir)/settings.toml"
     guard let text = try? String(contentsOfFile: path, encoding: .utf8) else { return [] }
     var entries: [CheatEntry] = []
     var group = ""
     var lastWasComment = false
+    var inHotkeysBlock = false
     var inHotkey = false
     var binding = ""
     var id = ""
@@ -2150,6 +2154,36 @@ func omniwmCheatEntries() -> [CheatEntry] {
     }
     for raw in text.split(separator: "\n", omittingEmptySubsequences: false) {
         let line = raw.trimmingCharacters(in: .whitespaces)
+        if isLuau {
+            if !inHotkeysBlock {
+                if line == "hotkeys = {" { inHotkeysBlock = true }
+                continue
+            }
+            if line == "{" {
+                inHotkey = true
+                binding = ""
+                id = ""
+                continue
+            }
+            if line == "}," || line == "}" {
+                if inHotkey {
+                    flush()
+                    inHotkey = false
+                } else {
+                    inHotkeysBlock = false
+                }
+                continue
+            }
+            guard inHotkey, let eq = line.firstIndex(of: "=") else { continue }
+            let key = line[line.startIndex..<eq].trimmingCharacters(in: .whitespaces)
+            let value = line[line.index(after: eq)...].trimmingCharacters(in: .whitespaces)
+            guard let q = value.first, q == "'" || q == "\"",
+                let close = value.dropFirst().firstIndex(of: q)
+            else { continue }
+            let v = String(value[value.index(after: value.startIndex)..<close])
+            if key == "binding" { binding = v } else if key == "id" { id = v }
+            continue
+        }
         if line.hasPrefix("#") {
             // a comment between tables starts the NEXT group: a complete
             // pending entry belongs to the heading it was written under,

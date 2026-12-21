@@ -128,6 +128,24 @@ this directory. Version-critical reconciliation:
 - Undocumented gem: system-wide window corner radius via
   NSConvolutionOverride defaults.
 
+## 0.9.0 (2026-12-04)
+
+Settings moved from TOML to **Luau**. On the first launch OmniWM converts
+`settings.toml` into `settings.luau`, leaves the TOML file untouched and
+stops reading it. The notice lists `gestures.windowGestureSensitivity`
+carried over as the resize speed, and `appearance.mode`,
+`gestures.mouseMoveModifierKey` and `gestures.mouseResizeModifierKey`
+retired. The app now follows the macOS appearance, and native dragging
+and resizing replace the mouse modifier keys.
+
+The live file is `settings.luau`. This repo still tracks
+`config/omniwm/settings.toml`, so a fresh install seeds the old format and
+OmniWM converts it once with that notice. `.gitignore` now ignores the
+live `settings.luau` the app writes through the symlink. The `Super+K`
+cheatsheet and `theme-set` read and write `settings.luau` when it exists
+and keep the TOML path for 0.8. `omniwmctl` speaks protocol 23, so the
+CLI has to come from the same app build.
+
 ## 0.6.8 (upgraded 2026-09-08)
 
 How it broke first: 0.6.8 moved the cask from BarutSRB/tap to

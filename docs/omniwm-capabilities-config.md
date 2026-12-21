@@ -1,5 +1,11 @@
 # OmniWM configuration surface — full audit from source
 
+> **Format note (0.9.0, 2026-12-04):** OmniWM moved settings to
+> `settings.luau` and converts `settings.toml` once, then no longer reads
+> it. This audit describes the 0.8 TOML surface. The Luau file has the same
+> settings tree in the app's own serialized form. See
+> [omniwm-port.md](omniwm-port.md#090-2026-12-04).
+
 Audited 2026-08-26 against `BarutSRB/OmniWM` HEAD (GPL-2.0). Every claim cites the
 source file it was read from. File paths are relative to the repo root,
 `Sources/OmniWM/` abbreviated as `…/`.

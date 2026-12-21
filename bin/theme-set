@@ -72,9 +72,10 @@ fi
 
 # OmniWM draws the focus border while it is the window manager (our
 # ring clips at screen edges there — no outer gaps). Its color lives in
-# settings.luau (0.9+) or settings.toml (older) as 0-1 floats; write
-# the theme's ACTIVE_COLOR (0xAARRGGBB) into it — OmniWM live-reloads,
-# so this recolors at once.
+# settings.luau since 0.9 and in settings.toml on 0.8, as 0-1 floats;
+# write the theme's ACTIVE_COLOR (0xAARRGGBB) into it — OmniWM
+# live-reloads, so this recolors at once. The Luau file wins when both
+# exist, which is the state an upgrade leaves behind.
 OMNIWM_SETTINGS="$HOME/.config/omniwm/settings.luau"
 [ -f "$OMNIWM_SETTINGS" ] || OMNIWM_SETTINGS="$HOME/.config/omniwm/settings.toml"
 if [ -f "$OMNIWM_SETTINGS" ] && [ -f "$THEMES_DIR/$NAME/borders.sh" ]; then
@@ -86,15 +87,17 @@ path, argb = sys.argv[1], sys.argv[2]
 v = int(argb, 16)
 r, g, b = (v >> 16 & 0xFF) / 255, (v >> 8 & 0xFF) / 255, (v & 0xFF) / 255
 t = open(path).read()
-if path.endswith(".luau"):
-    m = re.search(
-        r'(^    borders = \{.*?^        color = \{\n)((?:[ \t]+[a-z]+ = [0-9.]+,\n)+)',
-        t, re.S | re.M,
-    )
-    if m:
-        indent = re.match(r'[ \t]*', m.group(2)).group(0)
-        body = f"{indent}alpha = 1,\n{indent}blue = {b},\n{indent}green = {g},\n{indent}red = {r},\n"
-        t = t[:m.start(2)] + body + t[m.end(2):]
+def num(x):
+    return str(int(x)) if x == int(x) else repr(x)
+
+if path.endswith('.luau'):
+    sec = re.search(r'(borders\s*=\s*\{.*?\bcolor\s*=\s*\{)(.*?)(\n\s*\},)', t, re.S)
+    if sec:
+        body = sec.group(2)
+        for key, val in (('alpha', 1.0), ('blue', b), ('green', g), ('red', r)):
+            body = re.sub(rf'(\b{key}\s*=\s*)[0-9.]+',
+                          lambda m, val=val: m.group(1) + num(val), body)
+        t = t[:sec.start(2)] + body + t[sec.end(2):]
         open(path, 'w').write(t)
 else:
     sec = re.search(r'\[borders\.color\]\n(?:[a-z]+ = [0-9.]+\n)+', t)

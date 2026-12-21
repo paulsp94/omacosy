@@ -43,15 +43,25 @@ if [ -f "$COOLDOWN" ]; then
   [ "$CAGE" -le 3 ] && exit 0
 fi
 
-if [ -f "$INTENT" ]; then
-  AGE=$(($(date +%s) - $(stat -f %m "$INTENT")))
-  [ "$AGE" -le 2 ] && exit 0
-fi
+user_acted() {
+  if [ -f "$INTENT" ]; then
+    AGE=$(($(date +%s) - $(stat -f %m "$INTENT")))
+    [ "$AGE" -le 2 ] && exit 0
+  fi
+  IN_AGE=$("$HOME/.local/bin/omacosy-helper" input-age 2>/dev/null)
+  # missing/garbled reading → stand down; never bounce on no data
+  case "$IN_AGE" in '' | *[!0-9.]*) exit 0 ;; esac
+  awk -v a="$IN_AGE" 'BEGIN{exit !(a <= 2.0)}' && exit 0
+}
 
-IN_AGE=$("$HOME/.local/bin/omacosy-helper" input-age 2>/dev/null)
-# missing/garbled reading → stand down; never bounce on no data
-case "$IN_AGE" in '' | *[!0-9.]*) exit 0 ;; esac
-awk -v a="$IN_AGE" 'BEGIN{exit !(a <= 2.0)}' && exit 0
+# This hook can run before macOS has recorded the keyDown/click that
+# caused the switch (measured: input-age read 21.9s at the bounce, 0.6s
+# a moment later). Re-check briefly before calling it an app yank.
+user_acted
+sleep 0.15
+user_acted
+sleep 0.25
+user_acted
 
 echo "$(date '+%F %T') bounced $AEROSPACE_FOCUSED_WORKSPACE -> $AEROSPACE_PREV_WORKSPACE (input ${IN_AGE}s ago)" >>/tmp/omacosy-focus-guard.log
 touch "$COOLDOWN"

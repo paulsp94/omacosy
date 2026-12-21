@@ -7,6 +7,12 @@ A="$(command -v aerospace || echo /opt/homebrew/bin/aerospace)"
 slot="${1:-}"
 op="${2:-switch}"
 
+# A hotkey IS user intent: stamp it for omacosy-focus-guard, as the
+# swipe daemon does. The guard runs while aerospace is still handling
+# the hotkey, sometimes before macOS has recorded the keyDown, so
+# `input-age` read stale and the switch was bounced as an app yank.
+: > "/tmp/omacosy-user-intent-$(id -u)"
+
 pick() { # monitor-id, slot -> that monitor's workspace ending in slot
   "$A" list-workspaces --monitor "$1" \
     | awk -v s="$2" 'substr($0, length($0)) == s { print; exit }'

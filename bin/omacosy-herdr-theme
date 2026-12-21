@@ -1,0 +1,164 @@
+#!/usr/bin/env python3
+"""omacosy-herdr-theme <theme dir> — theme herdr from an omarchy palette.
+
+Called by theme-set. Each half is skipped when that herdr isn't installed.
+
+Desktop app (~/.config/herdr-app): writes themes/omacosy.json from the
+theme's colors.toml, plus themes/omacosy-light.json when the theme ships a
+hand-tuned herdr-light.json, and selects them in the running window. Pick
+"omacosy" in herdr's theme settings once if the window was closed.
+
+Terminal herdr (~/.config/herdr/config.toml): replaces the [theme.custom]
+tables with colors derived from the palette and reloads the server.
+"""
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+
+HOME = os.path.expanduser("~")
+APP_DIR = os.path.join(HOME, ".config", "herdr-app")
+TUI_CONFIG = os.path.join(HOME, ".config", "herdr", "config.toml")
+
+
+def hex_rgb(h):
+    h = h.lstrip("#")
+    return tuple(int(h[i:i + 2], 16) for i in (0, 2, 4))
+
+
+def mix(a, b, t):
+    """a blended toward b by t (0..1)."""
+    ra, rb = hex_rgb(a), hex_rgb(b)
+    return "#" + "".join(f"{round(x + (y - x) * t):02x}" for x, y in zip(ra, rb))
+
+
+def write_atomic(path, text):
+    tmp = path + ".omacosy-tmp"
+    with open(tmp, "w") as f:
+        f.write(text)
+    os.replace(tmp, path)
+
+
+def find(cmd):
+    """theme-set also runs from keybindings with a bare PATH."""
+    path = os.pathsep.join([os.environ.get("PATH", ""), os.path.join(HOME, ".local", "bin"), "/opt/homebrew/bin"])
+    return shutil.which(cmd, path=path)
+
+
+def read_palette(path):
+    """colors.toml is flat key = "#hex" lines; macOS's python3 (3.9) has no tomllib."""
+    colors = {}
+    with open(path) as f:
+        for line in f:
+            m = re.match(r'\s*([a-z_0-9]+)\s*=\s*"(#[0-9a-fA-F]{6})"', line)
+            if m:
+                colors[m.group(1)] = m.group(2)
+    return colors
+
+
+def run_quiet(argv):
+    exe = find(argv[0])
+    if not exe:
+        return
+    argv = [exe] + argv[1:]
+    try:
+        subprocess.run(argv, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5)
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+
+
+def desktop(theme_dir, c):
+    themes = os.path.join(APP_DIR, "themes")
+    if not os.path.isdir(APP_DIR):
+        return
+    os.makedirs(themes, exist_ok=True)
+    bg, fg = c["background"], c["foreground"]
+    dark = {
+        "background": bg,
+        "foreground": fg,
+        # omarchy's selection_background is an inverted (light) block;
+        # herdr draws selection text in the normal foreground, so blend instead
+        "selection": mix(bg, fg, 0.18),
+        "cursor": c["cursor"],
+        "ansi": [c[f"color{i}"] for i in range(16)],
+        "colors": {"accent": c["accent"]},
+    }
+    write_atomic(os.path.join(themes, "omacosy.json"), json.dumps(dark, indent=2) + "\n")
+
+    light_src = os.path.join(theme_dir, "herdr-light.json")
+    light_dst = os.path.join(themes, "omacosy-light.json")
+    if os.path.isfile(light_src):
+        with open(light_src) as f:
+            write_atomic(light_dst, f.read())
+        light_name = "omacosy-light"
+    else:
+        if os.path.exists(light_dst):
+            os.remove(light_dst)
+        light_name = "paper"  # herdr's own light theme
+
+    # app.theme sets the half matching the theme's lightness; no-op when
+    # the window isn't open (the pick saved in the layout state remains)
+    for name in ("omacosy", light_name):
+        run_quiet(["herdr-app", "do", "app.theme", json.dumps({"name": name})])
+
+
+def tui(c):
+    if not os.path.isfile(TUI_CONFIG):
+        return
+    bg, fg = c["background"], c["foreground"]
+    tokens = {
+        "panel_bg": bg,
+        "sidebar_bg": mix(bg, "#000000", 0.25),
+        "surface_dim": mix(bg, fg, 0.06),
+        "surface0": mix(bg, fg, 0.12),
+        "surface1": mix(bg, fg, 0.20),
+        "active_row_bg": mix(bg, fg, 0.12),
+        "selection_bg": mix(bg, fg, 0.25),
+        "overlay0": mix(bg, fg, 0.40),
+        "overlay1": mix(bg, fg, 0.55),
+        "subtext0": mix(bg, fg, 0.80),
+        "text": fg,
+        "accent": c["accent"],
+        "red": c["color1"],
+        "green": c["color2"],
+        "yellow": c["color11"],
+        "blue": c["color4"],
+        "mauve": c["color5"],
+        "teal": c["color6"],
+        "peach": c["color9"],
+    }
+    with open(TUI_CONFIG) as f:
+        lines = f.read().splitlines()
+
+    # drop every [theme.custom], [theme.custom.light], [theme.custom.dark]
+    # table (header to the next table header), then append ours
+    out, skipping = [], False
+    for line in lines:
+        header = re.match(r"\s*\[([^\[\]]+)\]\s*(#.*)?$", line)
+        if header:
+            skipping = re.fullmatch(r"\s*theme\.custom(\.\w+)?\s*", header.group(1)) is not None
+        if not skipping and line.strip() != "# managed by omacosy theme-set":
+            out.append(line)
+    while out and not out[-1].strip():
+        out.pop()
+    out += ["", "# managed by omacosy theme-set", "[theme.custom]"]
+    out += [f'{k} = "{v}"' for k, v in tokens.items()]
+    text = "\n".join(out) + "\n"
+
+    write_atomic(TUI_CONFIG, text)
+    run_quiet(["herdr", "server", "reload-config"])
+
+
+def main():
+    if len(sys.argv) != 2:
+        sys.exit("usage: omacosy-herdr-theme <theme dir>")
+    theme_dir = sys.argv[1]
+    colors = read_palette(os.path.join(theme_dir, "colors.toml"))
+    desktop(theme_dir, colors)
+    tui(colors)
+
+
+if __name__ == "__main__":
+    main()

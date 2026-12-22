@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# omacosy-wm-switch <omniwm|aerospace> — move this machine between
+# omacosy-wm-switch <omniwm|defi|aerospace> — move this machine between
 # window managers WITHOUT ever leaving it unnavigable.
 #
 # The 2026-08-25 lesson: the WM is the tool you recover WITH. The first
@@ -13,7 +13,8 @@
 #      AeroSpace, OmniWM opens its "Conflicting Window Managers" dialog.
 #   3. DEAD-MAN GATE, automatic: OmniWM must report the windows within
 #      the time limit. If macOS asks for its permissions, grant them in
-#      that dialog. A timeout or Ctrl-C reverts to AeroSpace.
+#      that dialog. A timeout or Ctrl-C reverts to AeroSpace, or to
+#      the manager that was running when the switch is to or from Defi.
 set -uo pipefail
 
 log() { printf '\033[1;34m==>\033[0m %s\n' "$*"; }
@@ -21,8 +22,48 @@ A="$(command -v aerospace || echo /opt/homebrew/bin/aerospace)"
 STATE_DIR="$HOME/.local/state/omacosy"
 SNAP="$STATE_DIR/wm-switch-snapshot"
 mkdir -p "$STATE_DIR"
+DEFI="$(command -v defi || echo /Applications/Defi.app/Contents/MacOS/defi)"
+DEFI_CONFIG="$HOME/.config/defi/config.toml"
+REPO="$(cd "$(dirname "$(readlink "$HOME/.local/bin/omacosy-wm-switch" || echo "$0")")/.." && pwd)"
+
+# Defi's config is a COPY, seeded once: Defi's Settings writes to it, and in
+# the clone those writes would block omacosy-update. A config that is not
+# ours is backed up, and uninstall.sh restores it.
+seed_defi_config() {
+  head -1 "$DEFI_CONFIG" 2>/dev/null | grep -q '^# omacosy' && return 0
+  mkdir -p "$(dirname "$DEFI_CONFIG")"
+  if [ -e "$DEFI_CONFIG" ] || [ -L "$DEFI_CONFIG" ]; then
+    local bak
+    bak="$DEFI_CONFIG.bak.$(date +%Y%m%d%H%M%S)"
+    log "Backing up $DEFI_CONFIG -> $bak"
+    mv "$DEFI_CONFIG" "$bak" || return 1
+  fi
+  cp "$REPO/config/defi/config.toml" "$DEFI_CONFIG" || return 1
+  "$REPO/bin/theme-set" --defi-border
+}
+
+start_defi_world() {
+  # Defi has its own focus-follows-mouse and trackpad swipes. A booted out
+  # agent comes back at the next login, so they are disabled as well.
+  local a
+  for a in ffm gesture; do
+    launchctl bootout "gui/$(id -u)/com.omacosy.$a" 2>/dev/null || true
+    launchctl disable "gui/$(id -u)/com.omacosy.$a" 2>/dev/null || true
+  done
+  pgrep -qx defi-daemon || "$DEFI" service start >/dev/null
+}
+
+stop_defi_world() {
+  launchctl enable "gui/$(id -u)/com.omacosy.ffm" 2>/dev/null || true
+  launchctl enable "gui/$(id -u)/com.omacosy.gesture" 2>/dev/null || true
+  pgrep -qx defi-daemon || return 0
+  # this puts every parked window back on screen first
+  "$DEFI" service stop >/dev/null 2>&1 || true
+}
 
 snapshot() {
+  # only AeroSpace can answer; a failed call would empty the saved map
+  pgrep -qx AeroSpace || return 0
   "$A" list-windows --all --format '%{window-id}|%{workspace}|%{app-name}' \
     > "$SNAP" 2>/dev/null && log "Snapshot: $(wc -l < "$SNAP" | tr -d ' ') windows recorded"
 }
@@ -40,7 +81,6 @@ start_aerospace_world() {
   sleep 1
   "$A" reload-config 2>/dev/null || true
   # restore the full swipe config (workspace steps + overview)
-  REPO="$(cd "$(dirname "$(readlink "$HOME/.local/bin/omacosy-wm-switch" || echo "$0")")/.." && pwd)"
   cp "$REPO/config/gesture/config.json" "$HOME/.config/omacosy/gesture.json" 2>/dev/null || true
   launchctl load "$HOME/Library/LaunchAgents/com.omacosy.ffm.plist" 2>/dev/null || true
   # load, THEN kickstart. `load` bootstraps a service that was booted out, but
@@ -79,7 +119,10 @@ omniwm)
     exit 0
   fi
   snapshot
-  log "Handing over: stopping AeroSpace, ffm and swipe"
+  FROM_DEFI=0
+  pgrep -qx defi-daemon && FROM_DEFI=1
+  log "Handing over: stopping AeroSpace, Defi, ffm and swipe"
+  stop_defi_world
   stop_aerospace_world
   for _ in 1 2 3 4 5 6 7 8 9 10; do pgrep -x AeroSpace >/dev/null || break; sleep 0.5; done
   # an OmniWM left open beside AeroSpace sits in its conflict dialog and
@@ -90,9 +133,14 @@ omniwm)
   open -a OmniWM
   revert() {
     trap - INT TERM
-    log "OmniWM did not take over: REVERTING to AeroSpace"
+    log "OmniWM did not take over: REVERTING"
     osascript -e 'quit app "OmniWM"' 2>/dev/null || true
     pkill -x OmniWM 2>/dev/null || true
+    if [ "$FROM_DEFI" = 1 ]; then
+      start_defi_world
+      log "Back on Defi."
+      exit 1
+    fi
     start_aerospace_world
     sleep 2
     restore_snapshot
@@ -113,7 +161,7 @@ omniwm)
       echo "  Waiting for OmniWM. If macOS asks, grant OmniWM:"
       echo "    - Accessibility        (required — nothing works without it)"
       echo "    - Input Monitoring     (workspace swipes)"
-      echo "  Up to 2 minutes. Ctrl-C goes back to AeroSpace."
+      echo "  Up to 2 minutes. Ctrl-C goes back."
       echo
     fi
     sleep 1
@@ -138,7 +186,6 @@ omniwm)
   # comment here said: with OmniWM's handler off there would be no
   # horizontal swipe left at all. swipe_down DOES stay a close command:
   # OmniWM rejects IPC while ITS overview is open, but this is ours.
-  REPO="$(cd "$(dirname "$(readlink "$HOME/.local/bin/omacosy-wm-switch" || echo "$0")")/.." && pwd)"
   cp "$REPO/config/gesture/config.omniwm.json" "$HOME/.config/omacosy/gesture.json" 2>/dev/null || true
   # see start_aerospace_world: the daemon reads gesture.json once, at startup,
   # so the copy above needs a real restart and not just a bootstrap
@@ -147,11 +194,82 @@ omniwm)
   # ...and at LOGIN: the first reboot of the OmniWM era booted straight
   # back into AeroSpace because only the login item decides who owns the
   # session at boot — the switch has to move it too
+  [ ! -x "$DEFI" ] || "$DEFI" service disable >/dev/null 2>&1 || true
   osascript -e 'tell application "System Events"
     if exists login item "AeroSpace" then delete login item "AeroSpace"
     if not (exists login item "OmniWM") then make new login item at end with properties {path:"/Applications/OmniWM.app", hidden:false}
   end tell' >/dev/null 2>&1 || true
   log "OmniWM is your window manager."
+  log "Way back any time: omacosy-wm-switch aerospace"
+  ;;
+defi)
+  if [ ! -d /Applications/Defi.app ]; then
+    log "Installing Defi (first use of the defi option)"
+    brew trust qeude/tap 2>/dev/null || true
+    brew install --cask qeude/tap/defi || { log "install failed"; exit 1; }
+    grep -qxF "brew-cask defi" "$STATE_DIR/manifest" 2>/dev/null \
+      || echo "brew-cask defi" >> "$STATE_DIR/manifest"
+    DEFI=/Applications/Defi.app/Contents/MacOS/defi
+  fi
+  FROM=
+  if pgrep -qx AeroSpace; then FROM=aerospace
+  elif pgrep -qx OmniWM; then FROM=omniwm; fi
+  snapshot
+  seed_defi_config || { log "could not write $DEFI_CONFIG"; exit 1; }
+  revert() {
+    trap - INT TERM
+    log "Defi did not take over: REVERTING${FROM:+ to $FROM}"
+    stop_defi_world
+    case "$FROM" in
+      aerospace) start_aerospace_world; sleep 2; restore_snapshot ;;
+      omniwm)
+        open -a OmniWM
+        launchctl load "$HOME/Library/LaunchAgents/com.omacosy.gesture.plist" 2>/dev/null || true ;;
+    esac
+    exit 1
+  }
+  trap revert INT TERM
+  log "Handing over to Defi"
+  case "$FROM" in
+    aerospace) stop_aerospace_world ;;
+    omniwm)
+      osascript -e 'quit app "OmniWM"' 2>/dev/null || true
+      pkill -x OmniWM 2>/dev/null || true ;;
+  esac
+  for _ in 1 2 3 4 5 6 7 8 9 10; do pgrep -qx 'AeroSpace|OmniWM' || break; sleep 0.5; done
+  start_defi_world || revert
+  # Defi answers its socket before it manages anything. It waits for its
+  # permission, and for its first-launch welcome window to close.
+  ready=0
+  for i in $(seq 1 120); do
+    case "$("$DEFI" status --json 2>/dev/null)" in
+      *'"windowManagement":true'*) ready=1; break ;;
+    esac
+    if [ "$i" -eq 5 ]; then
+      echo
+      echo "  Waiting for Defi. It starts when its welcome window is closed and"
+      echo "  it has this permission:"
+      echo "    - Accessibility        (macOS 27.3 and later call it"
+      echo "                            System & App Protection Override)"
+      echo "  Up to 2 minutes. Ctrl-C goes back."
+      echo
+    fi
+    sleep 1
+  done
+  if [ "$ready" != 1 ]; then
+    [ -z "$FROM" ] || revert
+    # a first install has no manager to go back to
+    log "WARNING: Defi tiles nothing until you close its welcome window and grant it Accessibility"
+  fi
+  trap - INT TERM
+  "$HOME/.local/bin/omacosy-karabiner-omniwm" remove 2>/dev/null || true
+  osascript -e 'tell application "System Events"
+    if exists login item "AeroSpace" then delete login item "AeroSpace"
+    if exists login item "OmniWM" then delete login item "OmniWM"
+  end tell' >/dev/null 2>&1 || true
+  "$DEFI" service enable >/dev/null 2>&1 \
+    || log "Allow Defi in System Settings -> General -> Login Items to start it at login"
+  log "Defi is your window manager. Super+K lists its keys."
   log "Way back any time: omacosy-wm-switch aerospace"
   ;;
 aerospace)
@@ -161,7 +279,9 @@ aerospace)
     log "Installing AeroSpace (first use of the aerospace option)"
     brew install --cask nikitabobko/tap/aerospace || { log "install failed"; exit 1; }
   fi
-  log "Stopping OmniWM, starting the AeroSpace world"
+  log "Stopping OmniWM and Defi, starting the AeroSpace world"
+  stop_defi_world
+  [ ! -x "$DEFI" ] || "$DEFI" service disable >/dev/null 2>&1 || true
   osascript -e 'tell application "System Events"
     if exists login item "OmniWM" then delete login item "OmniWM"
     if not (exists login item "AeroSpace") then make new login item at end with properties {path:"/Applications/AeroSpace.app", hidden:false}
@@ -175,7 +295,7 @@ aerospace)
   log "Back on AeroSpace."
   ;;
 *)
-  echo "usage: omacosy-wm-switch <omniwm|aerospace>" >&2
+  echo "usage: omacosy-wm-switch <omniwm|defi|aerospace>" >&2
   exit 1
   ;;
 esac

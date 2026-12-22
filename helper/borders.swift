@@ -289,7 +289,8 @@ func omniwmActive() -> Bool {
     if Date().timeIntervalSince(omniwmCheckedAt) < 0.5 { return omniwmCached }
     omniwmCheckedAt = Date()
     omniwmCached = NSWorkspace.shared.runningApplications.contains {
-        $0.bundleIdentifier == "com.barut.OmniWM"
+        // Defi draws its own ring too, and moves it with its animations
+        $0.bundleIdentifier == "com.barut.OmniWM" || $0.bundleIdentifier == "com.qeude.defi"
     }
     return omniwmCached
 }

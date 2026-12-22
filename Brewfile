@@ -1,11 +1,14 @@
 # omacosy — everything the setup needs, installable via `brew bundle`
 
-# The window manager: install.sh --omniwm | --aerospace sets
-# HOMEBREW_OMACOSY_WM, and AeroSpace is the default. The other one installs
-# on first use: omacosy-wm-switch omniwm | aerospace
+# The window manager: install.sh --omniwm | --defi | --aerospace sets
+# HOMEBREW_OMACOSY_WM, and AeroSpace is the default. The others install
+# on first use: omacosy-wm-switch omniwm | defi | aerospace
 wm = ENV.fetch("HOMEBREW_OMACOSY_WM", "aerospace")
 if wm == "omniwm"
   cask "omniwm"
+elsif wm == "defi"
+  tap "qeude/tap"
+  cask "qeude/tap/defi"
 else
   tap "nikitabobko/tap"
   cask "aerospace"

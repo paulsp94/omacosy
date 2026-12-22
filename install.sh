@@ -9,11 +9,13 @@ log() { printf '\033[1;34m==>\033[0m %s\n' "$*"; }
 
 usage() {
   cat <<'EOF'
-usage: ./install.sh [--aerospace | --omniwm] [--yazi | --yazi-full]
+usage: ./install.sh [--aerospace | --omniwm | --defi] [--yazi | --yazi-full]
 
   (no option)   keep the window manager this Mac runs; AeroSpace on a new Mac
   --aerospace   install and run AeroSpace
   --omniwm      install and run OmniWM; AeroSpace is not installed
+  --defi        install and run Defi (scrolling columns); AeroSpace is not
+                installed
   --yazi        also install yazi, a file manager on Super+Shift+Y, with the
                 helpers it previews and searches with (fd, poppler, resvg,
                 sevenzip)
@@ -22,8 +24,8 @@ usage: ./install.sh [--aerospace | --omniwm] [--yazi | --yazi-full]
                 Both are off by default; uninstall.sh removes what they
                 added.
 
-The other window manager installs on first use:
-  omacosy-wm-switch omniwm | aerospace
+The other window managers install on first use:
+  omacosy-wm-switch omniwm | defi | aerospace
 EOF
 }
 
@@ -34,6 +36,7 @@ for arg in "$@"; do
   case "$arg" in
     --aerospace) WM_FLAG=aerospace ;;
     --omniwm) WM_FLAG=omniwm ;;
+    --defi) WM_FLAG=defi ;;
     --yazi) WITH_YAZI=1 ;;
     --yazi-full) WITH_YAZI=1; YAZI_FULL=1 ;;
     -h | --help) usage; exit 0 ;;
@@ -81,6 +84,10 @@ WM=aerospace
 if [ -n "$WM_FLAG" ]; then
   WM=$WM_FLAG
   log "Window manager: $WM (from the command line)"
+elif /Applications/Defi.app/Contents/MacOS/defi service status 2>/dev/null \
+  | grep -qE 'launch-at-login=enabled|runtime=running'; then
+  WM=defi
+  log "Defi is this machine's window manager: keeping it"
 elif [ -d /Applications/OmniWM.app ]; then
   if "$HOME/.local/bin/omacosy-omni" active >/dev/null 2>&1 \
      || osascript -e 'tell application "System Events" to exists login item "OmniWM"' 2>/dev/null | grep -qx true; then
@@ -103,6 +110,7 @@ fi
 # Homebrew >=6 refuses third-party taps until explicitly trusted
 brew trust nikitabobko/tap 2>/dev/null || true
 brew trust felixkratz/formulae 2>/dev/null || true
+[ "$WM" != defi ] || brew trust qeude/tap 2>/dev/null || true
 
 log "Installing packages (brew bundle)"
 PRE_FORMULAE="$(brew list --formula 2>/dev/null | sort)"
@@ -695,8 +703,9 @@ cat > "$HOME/Library/LaunchAgents/com.omacosy.ffm.plist" <<PLIST
 </plist>
 PLIST
 launchctl unload "$HOME/Library/LaunchAgents/com.omacosy.ffm.plist" 2>/dev/null || true
-# OmniWM has its own focus-follows-mouse, and the two fight
+# OmniWM and Defi have their own focus-follows-mouse, and the two fight
 if [ "$WM" = aerospace ]; then
+  launchctl enable "gui/$(id -u)/com.omacosy.ffm" 2>/dev/null || true # omacosy-wm-switch defi disables it
   launchctl load "$HOME/Library/LaunchAgents/com.omacosy.ffm.plist"
 fi
 
@@ -854,12 +863,16 @@ cat > "$HOME/Library/LaunchAgents/com.omacosy.gesture.plist" <<PLIST
 </dict></plist>
 PLIST
 launchctl unload "$HOME/Library/LaunchAgents/com.omacosy.gesture.plist" 2>/dev/null || true
-launchctl load "$HOME/Library/LaunchAgents/com.omacosy.gesture.plist" 2>/dev/null || true
+# Defi has its own swipes, and omacosy-wm-switch disables this agent for it
+if [ "$WM" != defi ]; then
+  launchctl enable "gui/$(id -u)/com.omacosy.gesture" 2>/dev/null || true
+  launchctl load "$HOME/Library/LaunchAgents/com.omacosy.gesture.plist" 2>/dev/null || true
+fi
 # a rebuild strands the daemon in its permission-wait loop with no
 # visible symptom but dead swipes — check and say so out loud
 sleep 2
 # (when the list below names omacosy-gesture, that list says what to do)
-if tail -5 /tmp/omacosy-gesture.log 2>/dev/null | grep -q "Waiting for accessibility" \
+if [ "$WM" != defi ] && tail -5 /tmp/omacosy-gesture.log 2>/dev/null | grep -q "Waiting for accessibility" \
    && case " $REGRANT " in *" omacosy-gesture "*) false ;; *) true ;; esac; then
   log "WARNING: omacosy-gesture is waiting for its Accessibility grant."
   log "  Switching its entry off and on does not help: quit System Settings,"
@@ -890,12 +903,21 @@ fi
 #
 #   omacosy-wm-switch omniwm      # snapshot, check, auto-revert
 #   omacosy-wm-switch aerospace   # the way back
-if [ "$WM" = omniwm ] && pgrep -x AeroSpace >/dev/null; then
+#
+# Defi always goes through it: it also seeds the config. A paused Defi is not
+# running, so the step is skipped and its login item must go here.
+if [ "$WM" != defi ] && [ -d /Applications/Defi.app ]; then
+  /Applications/Defi.app/Contents/MacOS/defi service disable >/dev/null 2>&1 || true
+fi
+if [ "$WM" = defi ]; then
+  "$HOME/.local/bin/omacosy-wm-switch" defi \
+    || log "WARNING: Defi is not running; retry with: omacosy-wm-switch defi"
+elif [ "$WM" = omniwm ] && pgrep -x 'AeroSpace|defi-daemon' >/dev/null; then
   "$HOME/.local/bin/omacosy-wm-switch" omniwm \
-    || log "WARNING: still on AeroSpace; retry with: omacosy-wm-switch omniwm"
-elif [ "$WM" = aerospace ] && pgrep -x OmniWM >/dev/null; then
+    || log "WARNING: OmniWM did not take over; retry with: omacosy-wm-switch omniwm"
+elif [ "$WM" = aerospace ] && pgrep -x 'OmniWM|defi-daemon' >/dev/null; then
   "$HOME/.local/bin/omacosy-wm-switch" aerospace \
-    || log "WARNING: still on OmniWM; retry with: omacosy-wm-switch aerospace"
+    || log "WARNING: AeroSpace did not take over; retry with: omacosy-wm-switch aerospace"
 elif [ "$WM" = omniwm ]; then
   log "Starting OmniWM (switch to AeroSpace with: omacosy-wm-switch aerospace)"
   open -a OmniWM || log "WARNING: OmniWM is not installed; see the brew bundle output above"
@@ -927,6 +949,8 @@ fi
 
 if [ "$WM" = omniwm ]; then
   GRANT="Grant OmniWM      System Settings -> Privacy & Security -> Accessibility"
+elif [ "$WM" = defi ]; then
+  GRANT="Grant Defi        System Settings -> Privacy & Security -> Accessibility"
 else
   GRANT="Grant AeroSpace   System Settings -> Privacy & Security -> Accessibility"
 fi

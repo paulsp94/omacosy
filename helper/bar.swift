@@ -102,11 +102,31 @@ func aerospace(_ args: [String]) -> String {
 // The OTHER window manager. omacosy-wm-switch can hand the session from
 // AeroSpace to OmniWM (and back) while this daemon runs. The running-app
 // check is an in-process lookup, cheap enough to be the whole detection;
-// reconcile() below keeps which manager labels the bar in labelsFromOmniWM.
+// reconcile() below keeps which manager labels the bar in labelsFrom.
 let omniwmBundleID = "com.barut.OmniWM"
 
 func omniwmActive() -> Bool {
     !NSRunningApplication.runningApplications(withBundleIdentifier: omniwmBundleID).isEmpty
+}
+
+// A third manager: Defi, scrolling columns. Its CLI answers in JSON and
+// `subscribe` publishes every change, one line per event.
+let defiBundleID = "com.qeude.defi"
+
+func defiActive() -> Bool {
+    !NSRunningApplication.runningApplications(withBundleIdentifier: defiBundleID).isEmpty
+}
+
+let defiBin = ["/opt/homebrew/bin/defi", "/Applications/Defi.app/Contents/MacOS/defi"]
+    .first { FileManager.default.isExecutableFile(atPath: $0) } ?? "defi"
+
+@discardableResult
+func defi(_ args: [String]) -> String { shell(defiBin, args) }
+
+// which manager labels the bar
+func activeWM() -> String {
+    if omniwmActive() { return "omniwm" }
+    return defiActive() ? "defi" : "aerospace"
 }
 
 let omniwmctlBin = ["/opt/homebrew/bin/omniwmctl",
@@ -161,6 +181,9 @@ func omniQuery(_ name: String, _ args: [String] = []) -> [String: Any]? {
 func focusWorkspace(_ ws: String) {
     if omniwmActive() {
         omniwmctl(["workspace", "focus-name", ws])
+    } else if defiActive() {
+        guard let n = Int(ws) else { return }
+        defi(["--monitor", "\(n / 10 + 1)", "focus-workspace-position", "\(n % 10)"])
     } else {
         aerospace(["workspace", ws])
     }
@@ -388,13 +411,50 @@ struct Snapshot {
     var perMonitor: [String: (workspaces: [String], visible: String)] = [:]
     var soleApp: [String: String] = [:]
     var occupied: Set<String> = []
-    var focused = "" // omniwm only — under aerospace the fast path owns it
+    var focused = "" // omniwm and defi — under aerospace the fast path owns it
 }
 
 let rebuildQueue = DispatchQueue(label: "com.omacosy.bar.rebuild")
 
 func fetchSnapshot() -> Snapshot {
-    omniwmActive() ? omniwmSnapshot() : aerospaceSnapshot()
+    switch activeWM() {
+    case "omniwm": return omniwmSnapshot()
+    case "defi": return defiSnapshot(defiWorkspaces())
+    default: return aerospaceSnapshot()
+    }
+}
+
+func defiWorkspaces() -> [String: Any] {
+    let out = defi(["list-workspaces", "--json"])
+    return (try? JSONSerialization.jsonObject(with: Data(out.utf8))) as? [String: Any] ?? [:]
+}
+
+// Defi numbers workspaces by position on each display. They get the names
+// the other managers use, 1-9 and then 11-19 for the second display, so the
+// last digit is the slot Super+N reaches.
+// shortcut: a tenth workspace on a display has no chip, as it has no
+// Super+N; give chips their own ids if that ever matters.
+func defiSnapshot(_ root: [String: Any]) -> Snapshot {
+    var s = Snapshot()
+    for monitor in root["monitors"] as? [[String: Any]] ?? [] {
+        guard let id = (monitor["id"] as? NSNumber)?.uint32Value,
+              let display = monitor["display"] as? Int else { continue }
+        var names: [String] = []
+        var visible = ""
+        for w in monitor["workspaces"] as? [[String: Any]] ?? [] {
+            guard let position = w["position"] as? Int, position <= 9 else { continue }
+            let name = "\((display - 1) * 10 + position)"
+            names.append(name)
+            if (w["active"] as? Bool) == true { visible = name }
+            if (w["occupied"] as? Bool) == true { s.occupied.insert(name) }
+            if let apps = w["applications"] as? [String], apps.count == 1,
+               let app = NSRunningApplication.runningApplications(withBundleIdentifier: apps[0])
+                   .first?.localizedName { s.soleApp[name] = app }
+        }
+        s.perMonitor["display:\(id)"] = (names, visible)
+        if (monitor["focused"] as? Bool) == true { s.focused = visible }
+    }
+    return s
 }
 
 func aerospaceSnapshot() -> Snapshot {
@@ -2474,6 +2534,10 @@ func hideCheatsheet() {
 }
 
 func toggleCheatsheet() {
+    if defiActive() { // it has its own, drawn from its live bindings
+        DispatchQueue.global(qos: .userInitiated).async { defi(["toggle-cheatsheet"]) }
+        return
+    }
     if cheatWindow != nil { hideCheatsheet(); return }
     let entries = cheatEntries()
     guard !entries.isEmpty else {
@@ -3119,6 +3183,11 @@ func monitorIDs() -> [String: String] { // display name -> WM monitor id
         }
         return map
     }
+    if defiActive() {
+        // its ids are display numbers, which wmDisplayID matches
+        let ids = defiSnapshot(defiWorkspaces()).perMonitor.keys
+        return Dictionary(uniqueKeysWithValues: ids.map { ($0, $0) })
+    }
     var map: [String: String] = [:]
     for line in aerospace(["list-monitors", "--format", "%{monitor-id}|%{monitor-name}"])
         .split(separator: "\n") {
@@ -3151,7 +3220,7 @@ func wmDisplayID(_ screen: NSScreen, _ ids: [String: String]) -> String? {
 }
 
 func rebuildSurfaces(_ ids: [String: String]) {
-    let wm = labelsFromOmniWM ? "omniwm" : "aerospace"
+    let wm = labelsFrom
     var kept: [BarSurface] = []
     for screen in NSScreen.screens {
         let existing = surfaces.first(where: { screenID($0.screen) == screenID(screen) })
@@ -3450,6 +3519,33 @@ func omniWorkspaceBarEvent(_ line: Data) {
                 Double(DispatchTime.now().uptimeNanoseconds - t0) / 1_000_000))
 }
 
+// --- defi fast path ---------------------------------------------------------
+// The first event is a full snapshot, and each one that changes a workspace
+// carries the same object as `list-workspaces --json`.
+func defiEvent(_ line: Data) {
+    guard let root = try? JSONSerialization.jsonObject(with: line) as? [String: Any] else { return }
+    // a new connection may be a restarted Defi, which forgot the strip
+    if root["event"] as? String == "snapshot" { reserveBarStrip() }
+    guard let workspaces = root["workspaces"] as? [String: Any],
+          apply(defiSnapshot(workspaces)) else { return }
+    repaint()
+    kickVisibility()
+}
+
+// The bar covers the strip Defi would tile into, less the notch inset that
+// macOS already keeps clear.
+func reserveBarStrip() {
+    let strips = NSScreen.screens.enumerated().compactMap { index, screen in
+        surfaces.first { screenID($0.screen) == screenID(screen) }
+            .map { (index + 1, max(0, $0.barHeight - screen.safeAreaInsets.top)) }
+    }
+    rebuildQueue.async {
+        for (display, points) in strips {
+            defi(["--monitor", "\(display)", "set-reserved-area", "top", "\(Int(points.rounded(.up)))"])
+        }
+    }
+}
+
 var omniWatchStarting = false
 func startOmniWatch() {
     guard omniWatch == nil, !omniWatchStarting, omniwmActive() else { return }
@@ -3467,27 +3563,41 @@ func startOmniWatch() {
         DispatchQueue.main.async {
             omniWatchStarting = false
             guard omniWatch == nil, omniwmActive() else { return }
-            spawnOmniWatch()
+            spawnWatch(omniwmctlBin, ["watch", "workspace-bar", "--exec", "/bin/cat"], omniWorkspaceBarEvent)
         }
     }
 }
 
-func spawnOmniWatch() {
+func startWatch() {
+    switch activeWM() {
+    case "omniwm": startOmniWatch()
+    case "defi":
+        // no orphan to reap: `defi subscribe` ends at its next write once
+        // the bar that read it is gone
+        guard omniWatch == nil else { return }
+        spawnWatch(defiBin, ["subscribe", "--json"], defiEvent)
+    default: break
+    }
+}
+
+func spawnWatch(_ bin: String, _ args: [String], _ handle: @escaping (Data) -> Void) {
+    omniWatchBuffer = Data() // half a line may be left from the last stream
     let p = Process()
-    p.executableURL = URL(fileURLWithPath: omniwmctlBin)
-    p.arguments = ["watch", "workspace-bar", "--exec", "/bin/cat"]
+    p.executableURL = URL(fileURLWithPath: bin)
+    p.arguments = args
     let pipe = Pipe()
     p.standardOutput = pipe
     p.standardError = FileHandle.nullDevice
-    pipe.fileHandleForReading.readabilityHandler = { handle in
-        let chunk = handle.availableData
+    pipe.fileHandleForReading.readabilityHandler = { file in
+        let chunk = file.availableData
         guard !chunk.isEmpty else { return }
         DispatchQueue.main.async {
+            guard omniWatch === p else { return } // a stopped stream's last lines
             omniWatchBuffer.append(chunk)
             while let nl = omniWatchBuffer.firstIndex(of: 0x0A) {
                 let line = Data(omniWatchBuffer[omniWatchBuffer.startIndex..<nl])
                 omniWatchBuffer = Data(omniWatchBuffer[omniWatchBuffer.index(after: nl)...])
-                omniWorkspaceBarEvent(line)
+                handle(line)
             }
         }
     }
@@ -3496,15 +3606,14 @@ func spawnOmniWatch() {
             pipe.fileHandleForReading.readabilityHandler = nil
             guard omniWatch === proc else { return } // a newer watch took over
             omniWatch = nil
-            // OmniWM restarting, or its IPC server not up yet, drops the
-            // stream: keep knocking while OmniWM is the one running
-            guard omniwmActive() else { return }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { startOmniWatch() }
+            // the manager restarting, or its IPC server not up yet, drops
+            // the stream: keep knocking while it is the one running
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { startWatch() }
         }
     }
     guard (try? p.run()) != nil else { return }
     omniWatch = p
-    tlog("omniwm: watching workspace-bar")
+    tlog("\(activeWM()): \(args.joined(separator: " "))")
 }
 
 func stopOmniWatch() {
@@ -3524,20 +3633,23 @@ func stopOmniWatch() {
 // the managers changing start it again from the first step.
 let aerospaceBundleID = "bobko.aerospace"
 func runningWMs() -> [Bool] {
-    [omniwmActive(), !NSRunningApplication.runningApplications(withBundleIdentifier: aerospaceBundleID).isEmpty]
+    [omniwmActive(), defiActive(), !NSRunningApplication.runningApplications(withBundleIdentifier: aerospaceBundleID).isEmpty]
 }
-var labelsFromOmniWM = omniwmActive()
+var labelsFrom = activeWM()
 var wmApps = runningWMs()
 let reconcileBackoff: [Double] = [1, 2, 4, 8, 15, 30]
 var reconcileStep = 0
 var reconcileRetry: DispatchWorkItem?
 func anyUnresolved() -> Bool { surfaces.contains { $0.monitorID.hasPrefix("unresolved:") } }
 // the focused workspace as the manager itself reports it (blocking: off-main)
-func managerFocused(_ omni: Bool) -> String {
-    omni
-        ? ((omniQuery("workspaces", ["--focused", "--fields", "raw-name"])?["workspaces"]
-            as? [[String: Any]])?.first?["rawName"] as? String ?? "")
-        : aerospace(["list-workspaces", "--focused"]).trimmingCharacters(in: .whitespacesAndNewlines)
+func managerFocused(_ wm: String) -> String {
+    switch wm {
+    case "omniwm":
+        return (omniQuery("workspaces", ["--focused", "--fields", "raw-name"])?["workspaces"]
+            as? [[String: Any]])?.first?["rawName"] as? String ?? ""
+    case "defi": return defiSnapshot(defiWorkspaces()).focused
+    default: return aerospace(["list-workspaces", "--focused"]).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
 }
 // After a switch the ring shows what the OLD manager had focused, and the
 // new one's stream can start before it answers at all. So reconcile asks the
@@ -3546,15 +3658,17 @@ func managerFocused(_ omni: Bool) -> String {
 // (still starting, or a missed reply) does not count.
 var refocusAgreed = 2   // 2 = nothing to confirm
 func reconcile(_ why: String, restart: Bool = true) {
-    let omni = omniwmActive()
-    if omni { startOmniWatch() } else { stopOmniWatch() }
+    let wm = activeWM()
+    // the stream belongs to the manager that was labelling the bar
+    if wm != labelsFrom { stopOmniWatch() }
+    startWatch()
     // after a switch, or once a display resolves, the ring still shows the
     // workspace the OLD manager had focused: ask the new one
-    if omni != labelsFromOmniWM || anyUnresolved() { refocusAgreed = 0 }
+    if wm != labelsFrom || anyUnresolved() { refocusAgreed = 0 }
     let refocus = refocusAgreed < 2
-    if omni != labelsFromOmniWM {
-        labelsFromOmniWM = omni
-        tlog("wm: now \(omni ? "omniwm" : "aerospace") (\(why)), relabelling the bar")
+    if wm != labelsFrom {
+        labelsFrom = wm
+        tlog("wm: now \(wm) (\(why)), relabelling the bar")
         rebuildSurfaces([:])
         repaint()
     }
@@ -3563,10 +3677,11 @@ func reconcile(_ why: String, restart: Bool = true) {
     reconcileRetry = nil
     rebuildQueue.async {
         let ids = monitorIDs()
-        let focused = refocus ? managerFocused(omni) : ""
+        let focused = refocus ? managerFocused(wm) : ""
         DispatchQueue.main.async {
-            guard omniwmActive() == omni else { return } // a newer call owns it
+            guard activeWM() == wm else { return } // a newer call owns it
             rebuildSurfaces(ids)
+            if wm == "defi" { reserveBarStrip() }
             if refocus, !focused.isEmpty {
                 if focused == model.focused {
                     refocusAgreed += 1
@@ -3596,7 +3711,8 @@ let wmAppsWatch = NSWorkspace.shared.observe(\.runningApplications, options: [])
         let now = runningWMs()
         guard now != wmApps else { return }
         wmApps = now
-        tlog("wm: omniwm \(now[0] ? "up" : "down"), aerospace \(now[1] ? "up" : "down")")
+        tlog("wm: " + zip(["omniwm", "defi", "aerospace"], now)
+            .map { "\($0) \($1 ? "up" : "down")" }.joined(separator: ", "))
         reconcile("wm-apps")
     }
 }
@@ -3977,8 +4093,8 @@ Timer.scheduledTimer(withTimeInterval: 1800, repeats: true) { _ in updateWeather
 
 model.frontApp = NSWorkspace.shared.frontmostApplication?.localizedName ?? ""
 // startup only: from here the fast paths keep it — the hook file under
-// aerospace, the watch stream under omniwm
-model.focused = managerFocused(omniwmActive())
+// aerospace, the watch stream under omniwm and defi
+model.focused = managerFocused(activeWM())
 rebuildSurfaces(monitorIDs())
 guard !surfaces.isEmpty else {
     FileHandle.standardError.write("omacosy-bar: no display\n".data(using: .utf8)!)

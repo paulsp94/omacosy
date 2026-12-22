@@ -70,6 +70,12 @@ else
   SPAWN=(spawn_app "$1")
 fi
 
+# Under Defi a new window is a new column: there is no split to order
+if pgrep -qx defi-daemon; then
+  "${SPAWN[@]}"
+  exit
+fi
+
 # macOS ships no flock; mkdir is the portable atomic lock. Both WM
 # paths need the same serialization, so it is taken ONCE here.
 #

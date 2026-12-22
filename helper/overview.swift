@@ -301,9 +301,71 @@ func cursorScreenName() -> String {
     return (NSScreen.screens.first { $0.frame.contains(mouse) } ?? NSScreen.main!).localizedName
 }
 
+func aerospaceActive() -> Bool {
+    !NSRunningApplication.runningApplications(withBundleIdentifier: "bobko.aerospace").isEmpty
+}
+
+func omacosyWM(_ args: [String]) -> String {
+    let bin = "\(NSHomeDirectory())/.local/bin/omacosy-wm"
+    guard FileManager.default.isExecutableFile(atPath: bin) else { return "" }
+    let p = Process()
+    p.executableURL = URL(fileURLWithPath: bin)
+    p.arguments = args
+    let pipe = Pipe()
+    p.standardOutput = pipe
+    p.standardError = FileHandle.nullDevice
+    do { try p.run() } catch { return "" }
+    let data = pipe.fileHandleForReading.readDataToEndOfFile()
+    p.waitUntilExit()
+    return String(data: data, encoding: .utf8) ?? ""
+}
+
+func genericAdapterSnapshot(screenName: String)
+    -> (order: [String], wins: [String: [Win]], focused: String, all: [String]) {
+    let raw = omacosyWM(["snapshot"])
+    guard let data = raw.data(using: .utf8),
+          let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+    else { return ([], [:], "", []) }
+    let displays = root["displays"] as? [[String: Any]] ?? []
+    let targetDisp = displays.first { ($0["name"] as? String) == screenName } ?? displays.first
+    let targetId = targetDisp?["id"] as? String ?? ""
+    var focused = targetDisp?["activeWorkspace"] as? String ?? ""
+
+    var all: [String] = []
+    for ws in root["workspaces"] as? [[String: Any]] ?? [] {
+        guard let name = ws["name"] as? String, !name.isEmpty else { continue }
+        let did = ws["displayId"] as? String ?? ""
+        if !targetId.isEmpty, !did.isEmpty, did != targetId { continue }
+        all.append(name)
+        if focused.isEmpty, (ws["visible"] as? Bool) == true || (ws["focused"] as? Bool) == true {
+            focused = name
+        }
+    }
+    let monSet = Set(all)
+    var wins: [String: [Win]] = [:]
+    for w in root["windows"] as? [[String: Any]] ?? [] {
+        guard let ws = w["workspace"] as? String, !ws.isEmpty else { continue }
+        if !monSet.isEmpty, !monSet.contains(ws) { continue }
+        let wid = UInt32((w["cgWindowId"] as? Int) ?? 0)
+        let wmId = (w["id"] as? String) ?? String(wid)
+        let app = (w["app"] as? String) ?? ""
+        let title = (w["title"] as? String) ?? ""
+        let pid = pid_t((w["pid"] as? Int) ?? 0)
+        let bundle = NSRunningApplication(processIdentifier: pid)?.bundleURL?.path ?? ""
+        wins[ws, default: []].append(Win(id: wid, wmId: wmId, app: app, title: title, bundle: bundle))
+    }
+    var order = Array(wins.keys)
+    if !focused.isEmpty, !order.contains(focused) { order.append(focused) }
+    order.sort(by: wsLess)
+    if all.isEmpty { all = order }
+    return (order, wins, focused, all)
+}
+
 func snapshotWorkspaces(mon: Int, screenName: String)
     -> (order: [String], wins: [String: [Win]], focused: String, all: [String]) {
-    omniwmActive() ? omniwmSnapshot(screenName: screenName) : aerospaceSnapshot(mon: mon)
+    if omniwmActive() { return omniwmSnapshot(screenName: screenName) }
+    if aerospaceActive() { return aerospaceSnapshot(mon: mon) }
+    return genericAdapterSnapshot(screenName: screenName)
 }
 
 func aerospaceSnapshot(mon: Int) -> (order: [String], wins: [String: [Win]], focused: String, all: [String]) {
@@ -666,9 +728,11 @@ func switchTo(_ ws: String) {
             // re-focusing the active workspace answers not_found — benign
             let out = omniwmctl(["workspace", "focus-name", ws])
             tlog("omniwmctl workspace focus-name \(ws) -> '\(out.trimmingCharacters(in: .whitespacesAndNewlines).prefix(160))'")
-        } else {
+        } else if aerospaceActive() {
             let out = aerospace(["workspace", ws])
             tlog("aerospace workspace \(ws) -> '\(out.trimmingCharacters(in: .whitespacesAndNewlines))'")
+        } else {
+            _ = omacosyWM(["focus-ws", ws])
         }
     }
 }
@@ -685,11 +749,13 @@ func focusWindow(_ w: Win, in ws: String) {
     DispatchQueue.global().async {
         if omniwmActive() {
             omniwmctl(["window", "navigate", w.wmId]) // switches workspace if needed
-        } else {
+        } else if aerospaceActive() {
             // workspace first: the switch must land even if focusing a
             // just-unhidden window is refused mid-settle
             _ = aerospace(["workspace", ws])
             _ = aerospace(["focus", "--window-id", w.wmId])
+        } else {
+            _ = omacosyWM(["focus-window", w.wmId])
         }
     }
 }

@@ -1,0 +1,160 @@
+#!/usr/bin/env bash
+# OmniWM adapter for omacosy-wm.
+# Routes hot paths through the ~3 ms C client (omacosy-omni).
+# Stock /bin/bash 3.2 compatible.
+set -uo pipefail
+export PATH="/opt/homebrew/bin:$PATH"
+
+OMNI="$HOME/.local/bin/omacosy-omni"
+CTL="$(command -v omniwmctl || echo /opt/homebrew/bin/omniwmctl)"
+verb="${1:-}"
+shift || true
+
+case "$verb" in
+  ping)
+    "$OMNI" active >/dev/null 2>&1
+    ;;
+
+  active-ws)
+    "$OMNI" active 2>/dev/null
+    ;;
+
+  switch)
+    slot="${1:-}"
+    [ -n "$slot" ] || exit 2
+    "$OMNI" command switch-workspace "{\"workspaceNumber\":$slot}" >/dev/null 2>&1 || true
+    ;;
+
+  move)
+    slot="${1:-}"
+    [ -n "$slot" ] || exit 2
+    "$OMNI" command move-to-workspace "{\"workspaceNumber\":$slot}" >/dev/null 2>&1 || true
+    ;;
+
+  cycle)
+    dir="${1:-next}"
+    r="$("$OMNI" "$dir" 2>&1)" || true
+    echo "$(date +%T) op=$dir resp='$(echo "$r" | head -c 120)'" >> /tmp/omacosy-ws.log
+    ;;
+
+  focus-ws)
+    [ -n "${1:-}" ] || exit 2
+    "$OMNI" focus "$1" >/dev/null 2>&1
+    ;;
+
+  focus-window)
+    [ -n "${1:-}" ] || exit 2
+    "$CTL" window navigate "$1" >/dev/null 2>&1
+    ;;
+
+  move-window)
+    [ -n "${1:-}" ] && [ -n "${2:-}" ] || exit 2
+    "$CTL" window move-to-workspace "$1" "$2" --format json 2>/dev/null | grep -q '"ok" : true'
+    ;;
+
+  leave-fullscreen)
+    "$OMNI" leave-fullscreen >/dev/null 2>&1 || true
+    ;;
+
+  preselect)
+    mult="${1:-}"
+    if [ -z "$mult" ]; then
+      mult="$(awk -F' *= *' '$1 ~ /splitWidthMultiplier$/ {v=$2; sub(/,$/,"",v); print v; exit}' \
+        "$HOME/.config/omniwm/settings.luau" 2>/dev/null)"
+      [ -n "$mult" ] || mult="$(sed -n 's/^splitWidthMultiplier *= *//p' \
+        "$HOME/.config/omniwm/settings.toml" 2>/dev/null | head -1)"
+    fi
+    "$OMNI" preselect-for-focused "${mult:-1.4}" >/dev/null 2>&1 || true
+    ;;
+
+  window-count)
+    "$OMNI" window-count 2>/dev/null || echo 0
+    ;;
+
+  focused-id)
+    "$OMNI" focused-id 2>/dev/null || true
+    ;;
+
+  wait-window)
+    "$OMNI" wait-window "${1:-0}" "${2:-2000}" >/dev/null 2>&1 || true
+    ;;
+
+  wait-settled)
+    "$OMNI" wait-settled "${1:-none}" "${2:-1500}" >/dev/null 2>&1 || true
+    ;;
+
+  toggle-float)
+    "$OMNI" command toggle-focused-window-floating >/dev/null 2>&1
+    ;;
+
+  toggle-fullscreen)
+    "$OMNI" command toggle-fullscreen >/dev/null 2>&1
+    ;;
+
+  cycle-windows | surface-float)
+    # OmniWM handles local window cycling and raising floats natively.
+    exit 0
+    ;;
+
+  snapshot)
+    /usr/bin/python3 - "$OMNI" <<'PY'
+import json, subprocess, sys
+
+omni = sys.argv[1]
+def q(name):
+    p = subprocess.run([omni, "query", name], capture_output=True, text=True)
+    if p.returncode != 0 or not p.stdout.strip():
+        return {}
+    try:
+        return json.loads(p.stdout).get("result", {}).get("payload", {})
+    except Exception:
+        return {}
+
+d_pay = q("displays")
+w_pay = q("workspaces")
+win_pay = q("windows")
+
+displays = []
+for d in d_pay.get("displays", []):
+    displays.append({
+        "id": str(d.get("id", "")),
+        "name": str(d.get("name", "")),
+        "isMain": bool(d.get("isMain", False)),
+        "activeWorkspace": str((d.get("activeWorkspace") or {}).get("rawName", "")),
+    })
+
+workspaces = []
+for ws in w_pay.get("workspaces", []):
+    workspaces.append({
+        "name": str(ws.get("rawName", ws.get("displayName", ""))),
+        "displayId": str((ws.get("display") or {}).get("id", "")),
+        "focused": bool(ws.get("isFocused", False)),
+        "visible": bool(ws.get("isVisible", False)),
+    })
+
+windows = []
+for w in win_pay.get("windows", []):
+    windows.append({
+        "id": str(w.get("id", "")),
+        "cgWindowId": int(w.get("windowId", 0) or 0),
+        "pid": int(w.get("pid", 0) or 0),
+        "app": str((w.get("app") or {}).get("name", "")),
+        "title": str(w.get("title", "")),
+        "workspace": str((w.get("workspace") or {}).get("rawName", "")),
+        "focused": bool(w.get("isFocused", False)),
+        "floating": str(w.get("mode", "")) == "floating",
+        "fullscreen": bool(w.get("isFullscreen", False)),
+    })
+
+print(json.dumps({"displays": displays, "workspaces": workspaces, "windows": windows}))
+PY
+    ;;
+
+  subscribe)
+    exec "$CTL" subscribe workspace-bar,focus,windows-changed --format ndjson 2>/dev/null
+    ;;
+
+  *)
+    exit 126
+    ;;
+esac

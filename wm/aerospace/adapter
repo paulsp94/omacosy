@@ -1,0 +1,242 @@
+#!/usr/bin/env bash
+# AeroSpace adapter for omacosy-wm.
+# Stock /bin/bash 3.2 compatible.
+set -uo pipefail
+export PATH="/opt/homebrew/bin:$PATH"
+
+A="$(command -v aerospace || echo /opt/homebrew/bin/aerospace)"
+verb="${1:-}"
+shift || true
+
+pick() { # monitor-id, slot -> that monitor's workspace ending in slot
+  "$A" list-workspaces --monitor "$1" 2>/dev/null \
+    | awk -v s="$2" 'substr($0, length($0)) == s { print; exit }'
+}
+
+moved() { : > /tmp/omacosy-bar-moved; }
+
+case "$verb" in
+  ping)
+    "$A" list-workspaces --focused >/dev/null 2>&1
+    ;;
+
+  active-ws)
+    "$A" list-workspaces --focused 2>/dev/null
+    ;;
+
+  switch)
+    slot="${1:-}"
+    [ -n "$slot" ] || exit 2
+    mon="$("$A" list-monitors --focused --format '%{monitor-id}' 2>/dev/null)"
+    ws="$(pick "$mon" "$slot")"
+    [ -n "$ws" ] && "$A" workspace "$ws"
+    ;;
+
+  move)
+    slot="${1:-}"
+    [ -n "$slot" ] || exit 2
+    mon="$("$A" list-monitors --focused --format '%{monitor-id}' 2>/dev/null)"
+    ws="$(pick "$mon" "$slot")"
+    [ -n "$ws" ] && { "$A" move-node-to-workspace --focus-follows-window "$ws"; moved; }
+    ;;
+
+  cycle)
+    dir="${1:-next}"
+    mon="$("$A" list-monitors --focused --format '%{monitor-id}' 2>/dev/null)"
+    cur="$("$A" list-workspaces --focused 2>/dev/null)"
+    nmon="$("$A" list-monitors 2>/dev/null | wc -l | tr -d ' ')"
+    if [ "$nmon" = 1 ]; then
+      all="$("$A" list-workspaces --monitor "$mon" 2>/dev/null | grep -E '^[0-9]$' | tr '\n' ' ')"
+    else
+      all="$("$A" list-workspaces --monitor "$mon" 2>/dev/null | tr '\n' ' ')"
+    fi
+    target="$(printf '%s\n' $all | awk -v cur="$cur" -v dir="$dir" '
+      { ws[NR] = $0 }
+      END {
+        if (NR == 0) exit
+        at = 0
+        for (i = 1; i <= NR; i++) if (ws[i] == cur) at = i
+        if (at == 0) { print (dir == "prev" ? ws[NR] : ws[1]); exit }
+        i = (dir == "prev") ? (at == 1 ? NR : at - 1) : (at == NR ? 1 : at + 1)
+        print ws[i]
+      }')"
+    [ -n "$target" ] && "$A" workspace "$target"
+    ;;
+
+  throw)
+    mon="$("$A" list-monitors --focused --format '%{monitor-id}' 2>/dev/null)"
+    cur="$("$A" list-workspaces --focused 2>/dev/null)"
+    s="${cur: -1}"
+    other="$("$A" list-monitors --format '%{monitor-id}' 2>/dev/null | grep -vx "$mon" | head -1 || true)"
+    [ -n "$other" ] || exit 0
+    ws="$(pick "$other" "$s")"
+    [ -n "$ws" ] && { "$A" move-node-to-workspace --focus-follows-window "$ws"; moved; }
+    ;;
+
+  throw-all)
+    mon="$("$A" list-monitors --focused --format '%{monitor-id}' 2>/dev/null)"
+    cur="$("$A" list-workspaces --focused 2>/dev/null)"
+    s="${cur: -1}"
+    other="$("$A" list-monitors --format '%{monitor-id}' 2>/dev/null | grep -vx "$mon" | head -1 || true)"
+    [ -n "$other" ] || exit 0
+    ws="$(pick "$other" "$s")"
+    [ -n "$ws" ] || exit 0
+    "$A" list-windows --workspace "$cur" --format '%{window-id}' 2>/dev/null | while read -r wid; do
+      [ -n "$wid" ] && "$A" move-node-to-workspace --window-id "$wid" "$ws"
+    done
+    moved
+    "$A" workspace "$ws"
+    ;;
+
+  focus-ws)
+    [ -n "${1:-}" ] || exit 2
+    "$A" workspace "$1"
+    ;;
+
+  focus-window)
+    [ -n "${1:-}" ] || exit 2
+    "$A" focus --window-id "$1"
+    ;;
+
+  move-window)
+    [ -n "${1:-}" ] && [ -n "${2:-}" ] || exit 2
+    "$A" move-node-to-workspace --window-id "$1" "$2" && moved
+    ;;
+
+  cycle-windows)
+    dir="${1:-next}"
+    WINS="$("$A" list-windows --workspace focused --format '%{window-id}' 2>/dev/null)"
+    [ -n "$WINS" ] || exit 0
+    CURRENT="$("$A" list-windows --focused --format '%{window-id}' 2>/dev/null || true)"
+    target="$(printf '%s\n' $WINS | awk -v cur="$CURRENT" -v dir="$dir" '
+      { w[NR] = $0 }
+      END {
+        if (NR < 2) exit
+        at = 0
+        for (i = 1; i <= NR; i++) if (w[i] == cur) at = i
+        if (at == 0) { print w[1]; exit }
+        print (dir == "prev") ? (at == 1 ? w[NR] : w[at - 1]) : (at == NR ? w[1] : w[at + 1])
+      }')"
+    [ -n "$target" ] || exit 0
+    "$A" focus --window-id "$target" || exit 0
+    "$A" move-mouse window-lazy-center >/dev/null 2>&1 || true
+    ;;
+
+  surface-float)
+    FLOATS="$("$A" list-windows --workspace focused --format '%{window-id}|%{window-layout}' 2>/dev/null \
+      | awk -F'|' '$2 == "floating" { print $1 }')"
+    [ -n "$FLOATS" ] || exit 0
+    CURRENT="$("$A" list-windows --focused --format '%{window-id}' 2>/dev/null || true)"
+    first=""
+    armed=0
+    next=""
+    for id in $FLOATS; do
+      [ -n "$first" ] || first="$id"
+      if [ "$armed" = 1 ]; then
+        next="$id"
+        break
+      fi
+      [ "$id" = "$CURRENT" ] && armed=1
+    done
+    [ -n "$next" ] || next="$first"
+    "$A" focus --window-id "$next" || exit 0
+    "$A" move-mouse window-lazy-center >/dev/null 2>&1 || true
+    ;;
+
+  resize)
+    N="${1:-}"
+    [ -n "$N" ] || exit 2
+    "$A" resize smart "$N" 2>/dev/null && exit 0
+    "$A" resize width "$N" 2>/dev/null && exit 0
+    exec "$A" resize height "$N" 2>/dev/null
+    ;;
+
+  togglesplit)
+    STATE="/tmp/omacosy-split-state-$(id -u)"
+    WID="$("$A" list-windows --focused --format '%{window-id}' 2>/dev/null)"
+    if [ -f "$STATE" ] && [ "$(cut -d' ' -f1 "$STATE")" = "$WID" ]; then
+      "$A" layout floating 2>/dev/null
+      "$A" layout tiling 2>/dev/null
+    fi
+    exec "$A" layout tiles horizontal vertical
+    ;;
+
+  toggle-float)
+    "$A" layout floating tiling
+    ;;
+
+  toggle-fullscreen)
+    "$A" fullscreen
+    ;;
+
+  snapshot)
+    /usr/bin/python3 - "$A" <<'PY'
+import json, subprocess, sys
+
+a = sys.argv[1]
+def run(*args):
+    p = subprocess.run([a, *args], capture_output=True, text=True)
+    return p.stdout.splitlines() if p.returncode == 0 else []
+
+focused_ws = (run("list-workspaces", "--focused") or [""])[0].strip()
+focused_wid = (run("list-windows", "--focused", "--format", "%{window-id}") or [""])[0].strip()
+
+displays = []
+workspaces = []
+for line in run("list-monitors", "--format", "%{monitor-id}\t%{monitor-name}\t%{monitor-is-main}"):
+    parts = line.split("\t")
+    if len(parts) < 3:
+        continue
+    mid, mname, is_main = parts[0], parts[1], parts[2].lower() == "true"
+    vis = (run("list-workspaces", "--monitor", mid, "--visible") or [""])[0].strip()
+    displays.append({
+        "id": mid,
+        "name": mname,
+        "isMain": is_main,
+        "activeWorkspace": vis,
+    })
+    for ws in run("list-workspaces", "--monitor", mid):
+        ws = ws.strip()
+        if ws:
+            workspaces.append({
+                "name": ws,
+                "displayId": mid,
+                "focused": ws == focused_ws,
+                "visible": ws == vis,
+            })
+
+windows = []
+fmt = "%{window-id}\t%{app-pid}\t%{app-name}\t%{window-title}\t%{workspace}\t%{window-layout}"
+for line in run("list-windows", "--all", "--format", fmt):
+    parts = line.split("\t")
+    if len(parts) < 6:
+        continue
+    wid, pid_s, app, title, ws, layout = parts[:6]
+    try:
+        cg_id = int(wid)
+    except ValueError:
+        cg_id = 0
+    try:
+        pid = int(pid_s)
+    except ValueError:
+        pid = 0
+    windows.append({
+        "id": wid,
+        "cgWindowId": cg_id,
+        "pid": pid,
+        "app": app,
+        "title": title,
+        "workspace": ws,
+        "focused": wid == focused_wid,
+        "floating": layout == "floating",
+        "fullscreen": False,
+    })
+
+print(json.dumps({"displays": displays, "workspaces": workspaces, "windows": windows}))
+PY
+    ;;
+
+  *)
+    exit 126
+    ;;
+esac

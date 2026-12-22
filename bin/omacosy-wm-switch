@@ -1,181 +1,127 @@
 #!/usr/bin/env bash
-# omacosy-wm-switch <omniwm|aerospace> — move this machine between
-# window managers WITHOUT ever leaving it unnavigable.
+# omacosy-wm-switch <wm-id> — move this machine cleanly between any
+# window managers registered under wm/<id>/.
 #
-# The 2026-08-25 lesson: the WM is the tool you recover WITH. The first
-# OmniWM switch quit AeroSpace before OmniWM's permissions were
-# granted, and the user was stranded on one workspace with no keys, no
-# swipes and no terminal. So this script checks and does not ask:
-#
-#   1. SNAPSHOT the window->workspace map first (the switch scrambles
-#      it; the way back restores it).
-#   2. Stop AeroSpace, THEN start OmniWM. Started beside a running
-#      AeroSpace, OmniWM opens its "Conflicting Window Managers" dialog.
-#   3. DEAD-MAN GATE, automatic: OmniWM must report the windows within
-#      the time limit. If macOS asks for its permissions, grant them in
-#      that dialog. A timeout or Ctrl-C reverts to AeroSpace.
+# Guarded handover: installs the target WM lazily if missing (before
+# stopping the current one), snapshots windows, stops the current WM,
+# starts the target WM and waits for readiness, then configures gestures
+# and FFM based on capabilities — auto-reverting if the target does not
+# take over.
+# Stock /bin/bash 3.2 compatible.
 set -uo pipefail
+export PATH="/opt/homebrew/bin:$PATH"
 
-log() { printf '\033[1;34m==>\033[0m %s\n' "$*"; }
-A="$(command -v aerospace || echo /opt/homebrew/bin/aerospace)"
+SELF="${BASH_SOURCE[0]}"
+while [ -L "$SELF" ]; do
+  DIR="$(cd -P "$(dirname "$SELF")" && pwd)"
+  SELF="$(readlink "$SELF")"
+  case "$SELF" in /*) ;; *) SELF="$DIR/$SELF" ;; esac
+done
+REPO="$(cd -P "$(dirname "$SELF")/.." && pwd)"
+WM_BIN="$REPO/bin/omacosy-wm"
 STATE_DIR="$HOME/.local/state/omacosy"
-SNAP="$STATE_DIR/wm-switch-snapshot"
+SNAP="$STATE_DIR/wm-switch.snapshot"
+UID_N="$(id -u)"
 mkdir -p "$STATE_DIR"
 
+log() { printf '\033[1;34m==>\033[0m %s\n' "$*"; }
+
+TARGET="${1:-}"
+if [ -z "$TARGET" ] || [ ! -f "$REPO/wm/$TARGET/manifest.sh" ]; then
+  avail="$(ls -1 "$REPO/wm" 2>/dev/null | tr '\n' '|' | sed 's/|$//')"
+  echo "usage: omacosy-wm-switch <${avail:-aerospace|omniwm}>" >&2
+  exit 2
+fi
+
+CURRENT="$("$WM_BIN" active 2>/dev/null || true)"
+if [ "$CURRENT" = "$TARGET" ]; then
+  log "$TARGET is already your active window manager."
+  exit 0
+fi
+
+# 1. Lazy-install target WM BEFORE touching the running session
+if ! "$WM_BIN" lifecycle "$TARGET" is-installed 2>/dev/null; then
+  log "Installing $TARGET (first use)"
+  "$WM_BIN" lifecycle "$TARGET" install || { log "install failed"; exit 1; }
+fi
+
+# 2. Snapshot current window -> workspace layout (best effort)
 snapshot() {
-  "$A" list-windows --all --format '%{window-id}|%{workspace}|%{app-name}' \
-    > "$SNAP" 2>/dev/null && log "Snapshot: $(wc -l < "$SNAP" | tr -d ' ') windows recorded"
+  : > "$SNAP"
+  [ -n "$CURRENT" ] || return 0
+  "$WM_BIN" snapshot 2>/dev/null | /usr/bin/python3 -c '
+import json, sys
+try:
+    d = json.load(sys.stdin)
+except Exception:
+    sys.exit(0)
+for w in d.get("windows", []):
+    ws = w.get("workspace", "")
+    wid = w.get("id", "")
+    if ws and wid:
+        print(f"{wid}\t{ws}")
+' > "$SNAP" 2>/dev/null || true
 }
 
 restore_snapshot() {
   [ -s "$SNAP" ] || return 0
-  log "Restoring window->workspace map"
-  while IFS='|' read -r wid ws _; do
-    [ -n "$wid" ] && "$A" move-node-to-workspace --window-id "$wid" "$ws" 2>/dev/null
+  while IFS=$'\t' read -r wid ws; do
+    [ -n "$wid" ] && [ -n "$ws" ] || continue
+    "$WM_BIN" move-window "$wid" "$ws" >/dev/null 2>&1 || true
   done < "$SNAP"
 }
 
-start_aerospace_world() {
-  open -a AeroSpace
-  sleep 1
-  "$A" reload-config 2>/dev/null || true
-  # restore the full swipe config (workspace steps + overview)
-  REPO="$(cd "$(dirname "$(readlink "$HOME/.local/bin/omacosy-wm-switch" || echo "$0")")/.." && pwd)"
-  cp "$REPO/config/gesture/config.json" "$HOME/.config/omacosy/gesture.json" 2>/dev/null || true
-  launchctl load "$HOME/Library/LaunchAgents/com.omacosy.ffm.plist" 2>/dev/null || true
-  # load, THEN kickstart. `load` bootstraps a service that was booted out, but
-  # on one already loaded it fails with "Input/output error" and leaves the
-  # process untouched — so the gesture.json copied just above is never read and
-  # the daemon keeps the other manager's swipe commands in memory. `kickstart`
-  # alone cannot replace it: on a booted-out service it answers "Could not find
-  # service". Both, in this order, cover both states.
+sync_helpers_for() { # wm-id
+  local wm="$1"
+  local WM_GESTURE_CONFIG="" CAP_OWN_FFM=false
+  # shellcheck disable=SC1090
+  . "$REPO/wm/$wm/manifest.sh"
+  if [ "$CAP_OWN_FFM" = "true" ]; then
+    launchctl bootout "gui/$UID_N/com.omacosy.ffm" 2>/dev/null || true
+  else
+    launchctl load "$HOME/Library/LaunchAgents/com.omacosy.ffm.plist" 2>/dev/null || true
+  fi
+  if [ -n "$WM_GESTURE_CONFIG" ] && [ -f "$REPO/$WM_GESTURE_CONFIG" ]; then
+    cp "$REPO/$WM_GESTURE_CONFIG" "$HOME/.config/omacosy/gesture.json" 2>/dev/null || true
+  fi
   launchctl load "$HOME/Library/LaunchAgents/com.omacosy.gesture.plist" 2>/dev/null || true
-  launchctl kickstart -k "gui/$(id -u)/com.omacosy.gesture" 2>/dev/null || true
+  launchctl kickstart -k "gui/$UID_N/com.omacosy.gesture" 2>/dev/null || true
 }
 
-stop_aerospace_world() {
-  # ffm and omacosy-gesture are AeroSpace-coupled (SLPS focus fights
-  # OmniWM's native ffm; swipe talks to a dead socket) — park them
-  launchctl bootout "gui/$(id -u)/com.omacosy.ffm" 2>/dev/null || true
-  launchctl bootout "gui/$(id -u)/com.omacosy.gesture" 2>/dev/null || true
-  osascript -e 'quit app "AeroSpace"' 2>/dev/null || true
-}
+snapshot
+WANT=0
+[ -s "$SNAP" ] && WANT=1
 
-case "${1:-}" in
-omniwm)
-  # the OmniWM option installs itself on first use — the default
-  # install stays AeroSpace-only and nobody downloads a second WM
-  # they never switch to
-  if [ ! -d /Applications/OmniWM.app ]; then
-    log "Installing OmniWM (first use of the omniwm option)"
-    # 0.6.8 retired the project tap — the cask lives in homebrew/cask
-    brew install --cask omniwm || { log "install failed"; exit 1; }
-    # recorded like install.sh's casks, so uninstall.sh removes it
-    grep -qxF "brew-cask omniwm" "$STATE_DIR/manifest" 2>/dev/null \
-      || echo "brew-cask omniwm" >> "$STATE_DIR/manifest"
-  fi
-  if ! pgrep -x AeroSpace >/dev/null && "$HOME/.local/bin/omacosy-omni" active >/dev/null 2>&1; then
-    log "OmniWM is already your window manager."
-    exit 0
-  fi
-  snapshot
-  log "Handing over: stopping AeroSpace, ffm and swipe"
-  stop_aerospace_world
-  for _ in 1 2 3 4 5 6 7 8 9 10; do pgrep -x AeroSpace >/dev/null || break; sleep 0.5; done
-  # an OmniWM left open beside AeroSpace sits in its conflict dialog and
-  # does not check again, so it gets a fresh start
-  osascript -e 'quit app "OmniWM"' 2>/dev/null || true
-  pkill -x OmniWM 2>/dev/null || true
-  sleep 1
-  open -a OmniWM
-  revert() {
-    trap - INT TERM
-    log "OmniWM did not take over: REVERTING to AeroSpace"
-    osascript -e 'quit app "OmniWM"' 2>/dev/null || true
-    pkill -x OmniWM 2>/dev/null || true
-    start_aerospace_world
+if [ -n "$CURRENT" ]; then
+  log "Handing over from $CURRENT to $TARGET"
+  launchctl bootout "gui/$UID_N/com.omacosy.ffm" 2>/dev/null || true
+  launchctl bootout "gui/$UID_N/com.omacosy.gesture" 2>/dev/null || true
+  "$WM_BIN" lifecycle "$CURRENT" stop 2>/dev/null || true
+fi
+
+revert() {
+  trap - INT TERM
+  log "$TARGET did not take over: REVERTING${CURRENT:+ to $CURRENT}"
+  "$WM_BIN" lifecycle "$TARGET" stop 2>/dev/null || true
+  if [ -n "$CURRENT" ]; then
+    "$WM_BIN" lifecycle "$CURRENT" start 2>/dev/null || true
+    sync_helpers_for "$CURRENT"
+    printf '%s\n' "$CURRENT" > "$STATE_DIR/active-wm"
     sleep 2
     restore_snapshot
-    log "Back on AeroSpace, windows restored."
-    exit 1
-  }
-  trap revert INT TERM
-  # OmniWM reports no window until Accessibility is granted, so the window
-  # count is the proof that it manages the screen
-  WANT=0
-  [ -s "$SNAP" ] && WANT=1
-  ready=0
-  for i in $(seq 1 120); do
-    n="$("$HOME/.local/bin/omacosy-omni" window-count 2>/dev/null)" || n=-1
-    if [ "${n:--1}" -ge "$WANT" ] 2>/dev/null; then ready=1; break; fi
-    if [ "$i" -eq 5 ]; then
-      echo
-      echo "  Waiting for OmniWM. If macOS asks, grant OmniWM:"
-      echo "    - Accessibility        (required — nothing works without it)"
-      echo "    - Input Monitoring     (workspace swipes)"
-      echo "  Up to 2 minutes. Ctrl-C goes back to AeroSpace."
-      echo
-    fi
-    sleep 1
-  done
-  [ "$ready" = 1 ] || revert
-  trap - INT TERM
-  # the exec chords (terminal, launcher, theme, lock, ...) lived in
-  # aerospace.toml — OmniWM's hotkeys cannot exec, so they move into
-  # Karabiner rules for the duration
-  "$HOME/.local/bin/omacosy-karabiner-omniwm" install 2>/dev/null || true
-  # omacosy-gesture comes BACK and owns ALL FOUR directions, because
-  # OmniWM's own workspace swipe is off in settings.toml. Two engines on
-  # one four-finger gesture fought. With workspaceSwipeFingerCount equal
-  # to fingerCount and scrolling on, OmniWM forces its swipe VERTICAL
-  # whatever workspaceSwipeAxis says, so a swipe up switched workspace
-  # under the overview omacosy-gesture opened. omacosy-gesture commits a
-  # gesture to one axis and consumes horizontal flicks while the overlay
-  # is up, which is the behaviour AeroSpace already gets from the same
-  # code.
-  #
-  # So do NOT blank swipe_left/swipe_right for OmniWM, whatever an older
-  # comment here said: with OmniWM's handler off there would be no
-  # horizontal swipe left at all. swipe_down DOES stay a close command:
-  # OmniWM rejects IPC while ITS overview is open, but this is ours.
-  REPO="$(cd "$(dirname "$(readlink "$HOME/.local/bin/omacosy-wm-switch" || echo "$0")")/.." && pwd)"
-  cp "$REPO/config/gesture/config.omniwm.json" "$HOME/.config/omacosy/gesture.json" 2>/dev/null || true
-  # see start_aerospace_world: the daemon reads gesture.json once, at startup,
-  # so the copy above needs a real restart and not just a bootstrap
-  launchctl load "$HOME/Library/LaunchAgents/com.omacosy.gesture.plist" 2>/dev/null || true
-  launchctl kickstart -k "gui/$(id -u)/com.omacosy.gesture" 2>/dev/null || true
-  # ...and at LOGIN: the first reboot of the OmniWM era booted straight
-  # back into AeroSpace because only the login item decides who owns the
-  # session at boot — the switch has to move it too
-  osascript -e 'tell application "System Events"
-    if exists login item "AeroSpace" then delete login item "AeroSpace"
-    if not (exists login item "OmniWM") then make new login item at end with properties {path:"/Applications/OmniWM.app", hidden:false}
-  end tell' >/dev/null 2>&1 || true
-  log "OmniWM is your window manager."
-  log "Way back any time: omacosy-wm-switch aerospace"
-  ;;
-aerospace)
-  # AeroSpace installs on first use, the same as OmniWM above — BEFORE
-  # anything stops OmniWM, so a failed install changes nothing
-  if [ ! -d /Applications/AeroSpace.app ]; then
-    log "Installing AeroSpace (first use of the aerospace option)"
-    brew install --cask nikitabobko/tap/aerospace || { log "install failed"; exit 1; }
   fi
-  log "Stopping OmniWM, starting the AeroSpace world"
-  osascript -e 'tell application "System Events"
-    if exists login item "OmniWM" then delete login item "OmniWM"
-    if not (exists login item "AeroSpace") then make new login item at end with properties {path:"/Applications/AeroSpace.app", hidden:false}
-  end tell' >/dev/null 2>&1 || true
-  "$HOME/.local/bin/omacosy-karabiner-omniwm" remove 2>/dev/null || true
-  osascript -e 'quit app "OmniWM"' 2>/dev/null || true
-  pkill -x OmniWM 2>/dev/null || true
-  start_aerospace_world
-  sleep 2
-  restore_snapshot
-  log "Back on AeroSpace."
-  ;;
-*)
-  echo "usage: omacosy-wm-switch <omniwm|aerospace>" >&2
   exit 1
-  ;;
-esac
+}
+trap revert INT TERM
+
+"$WM_BIN" lifecycle "$TARGET" start || revert
+"$WM_BIN" lifecycle "$TARGET" wait-ready "$WANT" || revert
+trap - INT TERM
+
+printf '%s\n' "$TARGET" > "$STATE_DIR/active-wm"
+sync_helpers_for "$TARGET"
+
+log "$TARGET is now your window manager."
+if [ -n "$CURRENT" ]; then
+  log "Way back any time: omacosy-wm-switch $CURRENT"
+fi

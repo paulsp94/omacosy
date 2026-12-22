@@ -378,7 +378,10 @@ var omniwmCheckedAt = Date.distantPast
 func omniwmRunning() -> Bool {
     if Date().timeIntervalSince(omniwmCheckedAt) < 0.5 { return omniwmCached }
     omniwmCheckedAt = Date()
-    omniwmCached = !NSRunningApplication.runningApplications(withBundleIdentifier: omniwmBundleID).isEmpty
+    // Defi has its own as well
+    omniwmCached = [omniwmBundleID, "com.qeude.defi"].contains {
+        !NSRunningApplication.runningApplications(withBundleIdentifier: $0).isEmpty
+    }
     return omniwmCached
 }
 

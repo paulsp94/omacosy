@@ -36,7 +36,9 @@ cd "$d" && ./install.sh
 ```
 
 This installs AeroSpace. For [OmniWM](#two-window-managers-omniwm-option-beta)
-instead, run `./install.sh --omniwm`: AeroSpace is then not installed.
+instead, run `./install.sh --omniwm`, and for
+[Defi](#scrolling-columns-defi-option-experimental) `./install.sh --defi`:
+AeroSpace is then not installed.
 A later `install.sh` or `omacosy-update` keeps the window manager you
 chose.
 
@@ -86,9 +88,9 @@ grant hide themselves rather than half-work.
 
 | Grant | Who asks | What it does | Without it |
 |---|---|---|---|
-| **Accessibility** | AeroSpace *or* OmniWM, `omacosy-gesture`, `omacosy-bar` (reads the focused app's menus for the app-pill popup), `omacosy-ffm` (AeroSpace mode only), `omacosy-borders` (optional; hears the ringed window close) | Move, resize and focus other apps' windows. This is the tiling itself, and it is the broadest permission here. The focus ring uses it only to hear an app report that the ringed window is closing. | Nothing tiles. Not optional in practice. Without it for `omacosy-borders` alone, the ring leaves a window closed with Cmd-W about 0.25 s later. |
+| **Accessibility** | AeroSpace, OmniWM *or* Defi, `omacosy-gesture`, `omacosy-bar` (reads the focused app's menus for the app-pill popup), `omacosy-ffm` (AeroSpace mode only), `omacosy-borders` (optional; hears the ringed window close) | Move, resize and focus other apps' windows. This is the tiling itself, and it is the broadest permission here. The focus ring uses it only to hear an app report that the ringed window is closing. | Nothing tiles. Not optional in practice. Without it for `omacosy-borders` alone, the ring leaves a window closed with Cmd-W about 0.25 s later. |
 | **Input Monitoring** | Karabiner-Elements, `omacosy-gesture` (and OmniWM, under that option) | Karabiner reads keys to remap Caps Lock; `omacosy-gesture` reads raw trackpad contacts, because macOS 26 stopped carrying touch data in normal events. | No Super key, no swipe gestures. |
-| **Screen Recording** | the program that first starts `omacosy-overview` ([see below](#permissions)) | Captures a thumbnail per window for the overview cards, including windows the window manager has stashed offscreen. A screenshot of the visible screen could not see those. | Cards fall back to app icons and titles. |
+| **Screen Recording** | the program that first starts `omacosy-overview` ([see below](#permissions)); Defi, for its own overview and animations | Captures a thumbnail per window for the overview cards, including windows the window manager has stashed offscreen. A screenshot of the visible screen could not see those. | Cards fall back to app icons and titles. |
 | **Bluetooth** | `omacosy-bar` | Reads adapter power and the paired-device list for the bluetooth pill and its menu. | The pill hides itself. |
 | **Location** | `omacosy-bar` | Reads **only** the wi-fi network's name, which macOS classes as location data. No coordinate is ever requested; the authorisation itself is what unlocks `CWInterface.ssid()`. | The wi-fi popup's title row reads "wi-fi" instead of your network's name. Everything else is unaffected. |
 | **Automation** | `omacosy-bar`, `theme-set`, `omacosy-finder-window` | Apple Events to **Spotify** (what is playing; play/pause/next from the media pill), to **System Events** (sleep, lock and restart from the Apple menu; setting the wallpaper) and to **Finder** (a new window for `Super+Shift+F`). | The media pill hides; those menu rows do nothing; `Super+Shift+F` opens no window. |
@@ -200,7 +202,7 @@ Your personal shell config belongs in `~/.zshrc.local`; the repo's
 
 | Piece | Tool | Config |
 |---|---|---|
-| Tiling WM | [AeroSpace](https://github.com/nikitabobko/AeroSpace) *or* [OmniWM](https://github.com/BarutSRB/OmniWM) via `omacosy-wm-switch` | `config/aerospace/aerospace.template.toml`, `config/omniwm/settings.toml` |
+| Tiling WM | [AeroSpace](https://github.com/nikitabobko/AeroSpace) *or* [OmniWM](https://github.com/BarutSRB/OmniWM) *or* [Defi](https://github.com/qeude/Defi) via `omacosy-wm-switch` | `config/aerospace/aerospace.template.toml`, `config/omniwm/settings.toml`, `config/defi/config.toml` |
 | Super key | [Karabiner](https://karabiner-elements.pqrs.org) (Caps Lock → cmd+ctrl+alt) | `config/karabiner/` (copied, not symlinked — TCC) |
 | Status bar, popups, shade | `omacosy-bar` (self-compiled launchd agent, one process draws all of it) | `helper/bar.swift` |
 | Window borders + fullscreen shroud | `omacosy-borders` (self-compiled launchd agent) | `helper/borders.swift`, `config/borders.conf` |
@@ -573,8 +575,52 @@ workspaces), and docs/omniwm-port.md carries a ledger of upstream
 quirks found while porting — read it before assuming a weird layout is
 omacosy's fault. AeroSpace remains the longer-tested default.
 
+## Scrolling columns (Defi option, experimental)
+
+[Defi](https://github.com/qeude/Defi) is a scrolling window manager in the
+style of Niri: windows sit in columns on a strip wider than the screen, and
+opening one never shrinks the others. It has no dwindle layout. It is in beta,
+and self-signed rather than notarized.
+
+```sh
+omacosy-wm-switch defi        # installs Defi on first use, then switches
+omacosy-wm-switch aerospace   # the way back
+```
+
+On its first launch Defi opens a welcome window that asks for its permissions,
+and it tiles once you finish or skip it. If that takes more than 2 minutes, or
+you press Ctrl-C, the switch goes back to the manager that was running.
+
+The bar, themes, launch chords and `omacosy-toggle` work as before. Defi
+replaces the overview, focus ring, hover focus, swipes and cheatsheet with its
+own, so `omacosy-ffm` and `omacosy-gesture` are parked. These chords differ:
+
+| Chord | Under Defi |
+|---|---|
+| `Super+left/right`, `Super+up/down` | focus a column, a window in its stack |
+| `Super+shift+arrows` | move the column, or the window in its stack |
+| `Super+j` | stack the window into the column on its left, or take it out |
+| `Super+-` / `Super+=`, `Super+r` | step through column widths |
+| `Super+f` | full-width column |
+| `Super+tab` / `Super+shift+tab` | next / previous workspace, without wrapping |
+| `Alt+tab` | switcher over every window, on all workspaces |
+| `Super+shift+o` | move the window to the other display's current workspace |
+| `Super+shift+space` | move the whole workspace to the other display |
+| `Super+o` | Defi's overview |
+| 4-finger swipe | sideways scrolls the strip, up and down switch workspaces |
+
+Workspaces come and go: each display keeps one empty workspace at the end, so
+the bar shows those in use plus one, up to nine per display. `Super+n`
+and service mode have no equivalent.
+
+`~/.config/defi/config.toml` is a copy, so Defi's Settings can write to it.
+The first switch backs up a config you already had, and `uninstall.sh`
+restores it. To take a newer version of omacosy's, delete yours and run
+`omacosy-wm-switch defi`.
+
 ## Focus follows mouse & swipes
 
+Under the Defi option its own hover focus and swipes replace this section.
 Under the OmniWM option this daemon is parked: OmniWM's native
 focus-follows-mouse (with warp-to-focus and hover-raise) replaces it.
 Under AeroSpace, `omacosy-ffm`: hover focuses, with no raise over floating windows, so
@@ -705,6 +751,7 @@ To stop omacosy for a while without removing it, see
 MIT (see `LICENSE`). Standing on: [omarchy](https://omarchy.org)
 (the whole idea, plus MIT-licensed theme palettes and wallpapers),
 [AeroSpace](https://github.com/nikitabobko/AeroSpace),
+[Defi](https://github.com/qeude/Defi),
 [Karabiner-Elements](https://karabiner-elements.pqrs.org),
 [aerospace-swipe](https://github.com/acsandmann/aerospace-swipe) (MIT;
 its gesture engine lives on here as `omacosy-gesture`, notice kept in

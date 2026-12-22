@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # omacosy-toggle [on|off|toggle] — park the whole tiling setup without
 # uninstalling. `off`: the window manager stops managing (AeroSpace's
-# keybindings go quiet; OmniWM quits — it has no enable toggle), the
+# keybindings go quiet; OmniWM and Defi quit), the
 # hover-focus, borders and trackpad-swipe daemons stop, the bar stops.
 # `on` restores all of it, for the window manager this Mac uses (the
 # rule install.sh uses). No args = flip.
@@ -24,6 +24,11 @@ wm_is_omniwm() {
     || osascript -e 'tell application "System Events" to exists login item "OmniWM"' 2>/dev/null | grep -qx true
 }
 
+DEFI=/Applications/Defi.app/Contents/MacOS/defi
+wm_is_defi() {
+  "$DEFI" service status 2>/dev/null | grep -qE 'launch-at-login=enabled|runtime=running'
+}
+
 mode="${1:-toggle}"
 if [ "$mode" = toggle ]; then
   if [ -e "$STATE" ]; then mode=on; else mode=off; fi
@@ -31,7 +36,10 @@ fi
 
 case "$mode" in
   off)
-    if wm_is_omniwm; then
+    if wm_is_defi; then
+      wm=defi
+      "$DEFI" service stop >/dev/null 2>&1 || true
+    elif wm_is_omniwm; then
       wm=omniwm
       osascript -e 'quit app "OmniWM"' 2>/dev/null || true
       pkill -x OmniWM 2>/dev/null || true
@@ -47,14 +55,19 @@ case "$mode" in
     ;;
   on)
     # on brings back what install.sh runs for this manager
-    if wm_is_omniwm; then wm=omniwm; else wm=aerospace; fi
+    if [ "$(cat "$STATE" 2>/dev/null)" = defi ] || wm_is_defi; then wm=defi
+    elif wm_is_omniwm; then wm=omniwm; else wm=aerospace; fi
     for a in "${AGENTS[@]}"; do
       # ffm fights OmniWM's own focus-follows-mouse, so install.sh and
       # omacosy-wm-switch keep it parked under OmniWM
-      if [ "$wm" = omniwm ] && [ "$a" = com.omacosy.ffm ]; then continue; fi
+      if [ "$wm" != aerospace ] && [ "$a" = com.omacosy.ffm ]; then continue; fi
+      # Defi has its own swipes
+      if [ "$wm" = defi ] && [ "$a" = com.omacosy.gesture ]; then continue; fi
       launchctl bootstrap "gui/$UID_N" "$HOME/Library/LaunchAgents/$a.plist" 2>/dev/null || true
     done
-    if [ "$wm" = omniwm ]; then
+    if [ "$wm" = defi ]; then
+      "$DEFI" service start >/dev/null || true
+    elif [ "$wm" = omniwm ]; then
       open -a OmniWM 2>/dev/null || true
     elif pgrep -x AeroSpace >/dev/null; then
       aerospace enable on 2>/dev/null || true

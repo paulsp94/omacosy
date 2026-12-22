@@ -28,12 +28,19 @@ backup "$HOME/.config/omacosy" config-omacosy
 backup "$HOME/.local/state/omacosy" state-omacosy
 backup "$HOME/.config/karabiner/karabiner.json" karabiner.json
 backup "$REPO_DIR/config/apps.local.conf" apps.local.conf
+# Defi's config is omacosy's only when its first line says so
+DEFI_CONFIG="$HOME/.config/defi/config.toml"
+OUR_DEFI=0
+if head -1 "$DEFI_CONFIG" 2>/dev/null | grep -q '^# omacosy'; then
+  OUR_DEFI=1
+  backup "$DEFI_CONFIG" defi-config.toml
+fi
 
 # --- 1. Stop the stack ------------------------------------------------------
 # Quitting the window manager restores windows it was managing —
 # whichever of the two is running (the OmniWM trial branch may have
 # either live; pkill backstops OmniWM's quit handler).
-log "Stopping AeroSpace/OmniWM, the bar, borders"
+log "Stopping AeroSpace/OmniWM/Defi, the bar, borders"
 # omacosy's own permission entries go while the bundles still exist:
 # tccutil finds a bundle only through the app it names
 for id in com.omacosy.bar com.omacosy.gesture com.omacosy.ffm; do
@@ -42,6 +49,13 @@ done
 osascript -e 'quit app "AeroSpace"' 2>/dev/null || true
 osascript -e 'quit app "OmniWM"' 2>/dev/null || true
 pkill -f OmniWM.app 2>/dev/null || true
+if [ "$OUR_DEFI" = 1 ]; then
+  /Applications/Defi.app/Contents/MacOS/defi service disable >/dev/null 2>&1 || true
+  /Applications/Defi.app/Contents/MacOS/defi service stop >/dev/null 2>&1 || true
+fi
+# omacosy-wm-switch defi disabled these; a later install must find them enabled
+launchctl enable "gui/$(id -u)/com.omacosy.ffm" 2>/dev/null || true
+launchctl enable "gui/$(id -u)/com.omacosy.gesture" 2>/dev/null || true
 osascript -e 'quit app "Karabiner-Elements"' 2>/dev/null || true
 launchctl unload "$HOME/Library/LaunchAgents/com.omacosy.borders.plist" 2>/dev/null || true
 rm -f "$HOME/Library/LaunchAgents/com.omacosy.borders.plist" "$HOME/.local/bin/omacosy-borders"
@@ -196,6 +210,11 @@ restore "$HOME/.zshrc"
 restore "$HOME/.config/starship.toml"
 restore "$HOME/.config/aerospace"
 restore "$HOME/.config/omniwm"
+if [ "$OUR_DEFI" = 1 ]; then
+  rm -f "$DEFI_CONFIG"
+  restore "$DEFI_CONFIG"
+  rmdir "$(dirname "$DEFI_CONFIG")" 2>/dev/null || true
+fi
 restore "$HOME/.config/ghostty"
 
 # --- ~/.zshrc.local ---------------------------------------------------------

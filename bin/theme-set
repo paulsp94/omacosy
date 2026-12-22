@@ -11,7 +11,22 @@ REPO_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)"
 THEMES_DIR="$REPO_DIR/themes"
 CURRENT_DIR="$HOME/.config/omarchy/current"
 
+# Defi draws the focus border while it is the window manager, in the color
+# its config names. Only a config omacosy seeded is touched. The inner quotes
+# are for TOML, which reads a bare 0x value as a number.
+defi_border() { # <theme dir>
+  local config="$HOME/.config/defi/config.toml" active
+  head -1 "$config" 2>/dev/null | grep -q '^# omacosy' || return 0
+  active="$(grep -o 'ACTIVE_COLOR=0x[0-9a-fA-F]*' "$1/borders.sh" 2>/dev/null | head -1 | cut -d= -f2)" || true
+  [ -n "$active" ] || return 0
+  /Applications/Defi.app/Contents/MacOS/defi config set decorations.borders.color "\"$active\"" >/dev/null || true
+}
+
 case "${1:-list}" in
+  --defi-border) # omacosy-wm-switch, on a config it just seeded
+    defi_border "$CURRENT_DIR/theme"
+    exit 0
+    ;;
   list)
     for t in "$THEMES_DIR"/*/; do basename "$t"; done
     exit 0
@@ -69,6 +84,8 @@ fi
 # omacosy-bar and omacosy-borders both re-read the theme on their own
 # (kqueue on ~/.config/omarchy/current), so the symlink swap above IS
 # the notification
+
+defi_border "$THEMES_DIR/$NAME"
 
 # OmniWM draws the focus border while it is the window manager (our
 # ring clips at screen edges there — no outer gaps). Its color lives in

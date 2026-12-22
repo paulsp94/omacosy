@@ -1,0 +1,86 @@
+# omacosy: Defi settings, copied to ~/.config/defi/config.toml by
+# omacosy-wm-switch. That copy is yours: edit it, or use Defi's Settings. This
+# first line marks it as omacosy's, so theme-set recolors it and uninstall.sh
+# removes it. Reference: https://github.com/qeude/Defi/blob/main/CONFIGURATION.md
+# Super = Caps Lock, remapped by Karabiner to cmd+ctrl+alt.
+mod = "cmd+ctrl+alt"
+# Super is held for every chord here, so the sheet opens on Super+K instead
+show_cheatsheet_on_modifier_hold = false
+
+# omacosy-bar reserves its own strip at the top of each display
+[layout]
+default_column_width = 0.5
+gaps = 8
+
+[input]
+focus_follows_mouse = true
+# 4 fingers move the strip and switch workspaces; macos-defaults.sh frees
+# those swipes from macOS. Super+O opens the overview.
+scroll_gestures = true
+scroll_gesture_modifier = "none"
+scroll_gesture_fingers = 4
+
+# omacosy-bar shows the workspaces
+[menu_bar]
+enabled = false
+
+# theme-set writes this color
+[decorations.borders]
+width = 3
+color = "0xff7aa2f7"
+
+# Added to Defi's own bindings, which Super+K lists
+[keys]
+"mod-return" = "spawn-sh . ~/.config/omacosy/apps.conf; ~/.local/bin/omacosy-spawn \"$TERMINAL\""
+"mod-shift-return" = "spawn-sh ~/.local/bin/omacosy-browser"
+"mod-space" = "spawn-sh open -a Raycast"
+"mod-w" = "close-window"
+"mod-k" = "toggle-cheatsheet"
+"mod-t" = "toggle-floating"
+"mod-s" = "focus-floating next"
+"mod-j" = "consume-or-expel-window left"
+"mod-b" = "focus-workspace-previous"
+"mod-tab" = "focus-workspace down"
+"mod-shift-tab" = "focus-workspace up"
+"alt-tab" = "recent-windows next"
+"alt-shift-tab" = "recent-windows previous"
+"ctrl-alt-tab" = "focus-monitor next"
+
+"mod-shift-left" = "move-column left"
+"mod-shift-right" = "move-column right"
+"mod-shift-up" = "move-window up"
+"mod-shift-down" = "move-window down"
+"mod-shift-1" = "move-window-to-workspace-position 1"
+"mod-shift-2" = "move-window-to-workspace-position 2"
+"mod-shift-3" = "move-window-to-workspace-position 3"
+"mod-shift-4" = "move-window-to-workspace-position 4"
+"mod-shift-5" = "move-window-to-workspace-position 5"
+"mod-shift-6" = "move-window-to-workspace-position 6"
+"mod-shift-7" = "move-window-to-workspace-position 7"
+"mod-shift-8" = "move-window-to-workspace-position 8"
+"mod-shift-9" = "move-window-to-workspace-position 9"
+"mod-shift-o" = "move-window-to-monitor next"
+"mod-shift-space" = "move-workspace-to-monitor next"
+
+"mod-shift-f" = "spawn-sh ~/.local/bin/omacosy-finder-window"
+"mod-shift-m" = "spawn-sh . ~/.config/omacosy/apps.conf; open -a \"$MUSIC\""
+"mod-shift-g" = "spawn-sh . ~/.config/omacosy/apps.conf; open -a \"$MESSENGER\""
+"mod-shift-e" = "spawn-sh ~/.local/bin/omacosy-open mailto"
+"mod-shift-y" = "spawn-sh ~/.local/bin/omacosy-files"
+"mod-shift-t" = "spawn-sh ~/.local/bin/theme-next"
+"mod-shift-b" = "spawn-sh ~/.local/bin/theme-bg-next"
+"mod-shift-l" = "spawn-sh ~/.local/bin/omacosy-helper lock"
+
+# The windows AeroSpace floats here too. The last one is the bar's activity
+# monitor.
+[[rules]]
+app_id = "org.pqrs.Karabiner-Elements.Settings"
+window = "force-floating"
+
+[[rules]]
+app_id = "com.apple.systempreferences"
+window = "force-floating"
+
+[[rules]]
+title = "omacosy-activity"
+window = "force-floating"

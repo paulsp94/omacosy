@@ -128,34 +128,18 @@ done
 # a live OmniWM answers its socket in ~3 ms; pgrep -f scanned every
 # process for 31 ms per call, and a stale socket after a crash cannot
 # fool a real request the way a file test could
-wm_is_omniwm() { "$HOME/.local/bin/omacosy-omni" active >/dev/null 2>&1; }
-if wm_is_omniwm; then
-  OMNI="$HOME/.local/bin/omacosy-omni"
-  mult="$(awk -F' *= *' '$1 ~ /splitWidthMultiplier$/ {v=$2; sub(/,$/,"",v); print v; exit}' \
-    "$HOME/.config/omniwm/settings.luau" 2>/dev/null)"
-  [ -n "$mult" ] || mult="$(sed -n 's/^splitWidthMultiplier *= *//p' \
-    "$HOME/.config/omniwm/settings.toml" 2>/dev/null | head -1)"
-  # A Super+F window reports the display's size, not its tile's, and the new
-  # window would land in its hidden tile, on top of it. End it first.
-  "$OMNI" leave-fullscreen >/dev/null 2>&1 || true
-  "$OMNI" preselect-for-focused "${mult:-1.4}" >/dev/null 2>&1 || true
-  before="$("$OMNI" window-count 2>/dev/null || echo 0)"
-  prev="$("$OMNI" focused-id 2>/dev/null || true)"
-  # the next spawn may go once this window exists: a windows-changed
-  # subscription says so the moment it does. Subscribed BEFORE the
-  # open — `open -na` can block until the app is up, and a window that
-  # registered before the subscription would never be seen (measured:
-  # one spawn in three hit the cap that way). 2 s cap so a launch that
-  # never shows a window cannot wedge the terminal key.
-  "$OMNI" wait-window "$before" 2000 >/dev/null 2>&1 &
+WM_BIN="${HOME}/.local/bin/omacosy-wm"
+[ -x "$WM_BIN" ] || WM_BIN="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/omacosy-wm"
+if "$WM_BIN" cap preselect 2>/dev/null; then
+  # WM supports native preselect (e.g. OmniWM): exit fullscreen if active,
+  # preselect split direction, and serialize spawns until the new window settles.
+  "$WM_BIN" leave-fullscreen >/dev/null 2>&1 || true
+  "$WM_BIN" preselect >/dev/null 2>&1 || true
+  before="$("$WM_BIN" window-count 2>/dev/null || echo 0)"
+  prev="$("$WM_BIN" focused-id 2>/dev/null || true)"
+  "$WM_BIN" wait-window "$before" 2000 >/dev/null 2>&1 &
   waiter=$!
-  # The window existing is not enough: the next spawn's preselect measures
-  # the FOCUSED window, and until this one has taken focus and its tile has
-  # stopped moving it would measure the previous one and split the wrong way.
-  # A Finder window (AppleScript, then activate) is the slow case; measured,
-  # a burst of three came out as three narrow columns in 4 runs of 5.
-  # Subscribed before the open too, for the same reason as the waiter above.
-  "$OMNI" wait-settled "${prev:-none}" 1500 >/dev/null 2>&1 &
+  "$WM_BIN" wait-settled "${prev:-none}" 1500 >/dev/null 2>&1 &
   settler=$!
   "${SPAWN[@]}"
   wait "$waiter" 2>/dev/null || true

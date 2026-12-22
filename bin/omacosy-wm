@@ -1,0 +1,160 @@
+#!/usr/bin/env bash
+# omacosy-wm — thin router over registered window manager adapters in wm/<id>/.
+# Stock /bin/bash 3.2 compatible.
+set -uo pipefail
+export PATH="/opt/homebrew/bin:$PATH"
+
+# Resolve repo root through ~/.local/bin symlink
+SELF="${BASH_SOURCE[0]}"
+while [ -L "$SELF" ]; do
+  DIR="$(cd -P "$(dirname "$SELF")" && pwd)"
+  SELF="$(readlink "$SELF")"
+  case "$SELF" in /*) ;; *) SELF="$DIR/$SELF" ;; esac
+done
+REPO_DIR="$(cd -P "$(dirname "$SELF")/.." && pwd)"
+WM_DIR="$REPO_DIR/wm"
+STATE_DIR="$HOME/.local/state/omacosy"
+ACTIVE_HINT="$STATE_DIR/active-wm"
+
+list_wms() {
+  for m in "$WM_DIR"/*/manifest.sh; do
+    [ -f "$m" ] || continue
+    basename "$(dirname "$m")"
+  done
+}
+
+# Detect the currently live WM: check the cached hint first (~3 ms for OmniWM),
+# then scan all registered adapters. Never falls back blindly to one WM.
+detect_active() {
+  if [ -f "$ACTIVE_HINT" ]; then
+    hint="$(cat "$ACTIVE_HINT" 2>/dev/null || true)"
+    if [ -n "$hint" ] && [ -x "$WM_DIR/$hint/adapter" ] && "$WM_DIR/$hint/adapter" ping 2>/dev/null; then
+      printf '%s\n' "$hint"
+      return 0
+    fi
+  fi
+  for id in $(list_wms); do
+    if [ -x "$WM_DIR/$id/adapter" ] && "$WM_DIR/$id/adapter" ping 2>/dev/null; then
+      mkdir -p "$STATE_DIR" 2>/dev/null || true
+      printf '%s\n' "$id" > "$ACTIVE_HINT" 2>/dev/null || true
+      printf '%s\n' "$id"
+      return 0
+    fi
+  done
+  return 1
+}
+
+# Configured WM (works even when the WM is paused/stopped, e.g. omacosy-toggle on)
+detect_configured() {
+  if id="$(detect_active 2>/dev/null)"; then
+    printf '%s\n' "$id"
+    return 0
+  fi
+  if [ -f "$ACTIVE_HINT" ]; then
+    hint="$(cat "$ACTIVE_HINT" 2>/dev/null || true)"
+    if [ -n "$hint" ] && [ -f "$WM_DIR/$hint/manifest.sh" ]; then
+      printf '%s\n' "$hint"
+      return 0
+    fi
+  fi
+  for id in $(list_wms); do
+    WM_LOGIN_ITEM=""
+    WM_APP_PATH=""
+    # shellcheck disable=SC1090
+    . "$WM_DIR/$id/manifest.sh"
+    if [ -n "$WM_LOGIN_ITEM" ] && [ -d "$WM_APP_PATH" ]; then
+      if osascript -e "tell application \"System Events\" to exists login item \"$WM_LOGIN_ITEM\"" 2>/dev/null | grep -qx true; then
+        printf '%s\n' "$id"
+        return 0
+      fi
+    fi
+  done
+  printf 'aerospace\n'
+}
+
+cap_value() { # wm-id, cap-name -> prints true/false and exits 0/1
+  wm="$1"
+  cap="$2"
+  [ -f "$WM_DIR/$wm/manifest.sh" ] || return 1
+  # shellcheck disable=SC1090
+  . "$WM_DIR/$wm/manifest.sh"
+  case "$cap" in
+    own-borders)       val="${CAP_OWN_BORDERS:-false}" ;;
+    own-ffm)           val="${CAP_OWN_FFM:-false}" ;;
+    own-bar)           val="${CAP_OWN_BAR:-false}" ;;
+    exec-hotkeys)      val="${CAP_EXEC_HOTKEYS:-false}" ;;
+    per-monitor-slots) val="${CAP_PER_MONITOR_SLOTS:-false}" ;;
+    window-move-by-id) val="${CAP_WINDOW_MOVE_BY_ID:-false}" ;;
+    preselect)         val="${CAP_PRESELECT:-false}" ;;
+    event-stream)      val="${CAP_EVENT_STREAM:-false}" ;;
+    *) return 2 ;;
+  esac
+  [ "$val" = "true" ]
+}
+
+cmd="${1:-}"
+shift || true
+
+case "$cmd" in
+  list)
+    list_wms
+    ;;
+
+  active)
+    if [ "${1:-}" = "--configured" ]; then
+      detect_configured
+    else
+      detect_active
+    fi
+    ;;
+
+  repo-dir)
+    printf '%s\n' "$REPO_DIR"
+    ;;
+
+  manifest)
+    wm="${1:-}"
+    [ -n "$wm" ] || wm="$(detect_configured)"
+    [ -f "$WM_DIR/$wm/manifest.sh" ] || { echo "omacosy-wm: unknown wm '$wm'" >&2; exit 1; }
+    printf '%s\n' "$WM_DIR/$wm/manifest.sh"
+    ;;
+
+  cap)
+    cap="${1:-}"
+    wm="${2:-}"
+    [ -n "$cap" ] || { echo "usage: omacosy-wm cap <capability> [wm]" >&2; exit 2; }
+    [ -n "$wm" ] || wm="$(detect_active 2>/dev/null || detect_configured)"
+    cap_value "$wm" "$cap"
+    ;;
+
+  lifecycle)
+    wm="${1:-}"
+    hook="${2:-}"
+    shift 2 || { echo "usage: omacosy-wm lifecycle <wm> <hook> [args...]" >&2; exit 2; }
+    [ -x "$WM_DIR/$wm/lifecycle.sh" ] || { echo "omacosy-wm: no lifecycle for '$wm'" >&2; exit 1; }
+    exec "$WM_DIR/$wm/lifecycle.sh" "$hook" "$@"
+    ;;
+
+  apply-theme)
+    theme_dir="${1:-}"
+    [ -d "$theme_dir" ] || exit 0
+    for id in $(list_wms); do
+      [ -x "$WM_DIR/$id/lifecycle.sh" ] && "$WM_DIR/$id/lifecycle.sh" apply-theme "$theme_dir" || true
+    done
+    ;;
+
+  "" | -h | --help)
+    cat >&2 <<'USAGE'
+usage: omacosy-wm list | active [--configured] | manifest [wm] | cap <name> [wm]
+       omacosy-wm lifecycle <wm> <hook> [args...]
+       omacosy-wm apply-theme <theme-dir>
+       omacosy-wm <adapter-verb> [args...]
+USAGE
+    exit 2
+    ;;
+
+  *)
+    wm="$(detect_active 2>/dev/null)" || exit 1
+    exec "$WM_DIR/$wm/adapter" "$cmd" "$@"
+    ;;
+esac

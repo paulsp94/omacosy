@@ -367,23 +367,52 @@ try? FileManager.default.removeItem(atPath: promptedFlag)
 // "glide into a window and rest" must still confirm ~100ms later.
 let overlayFlag = "/tmp/omacosy-overlay-active-\(getuid())"
 
-// OmniWM has its own focus-follows-mouse, and the two fight. launchd
-// starts this agent at every login whichever manager runs, so it stands
-// down by itself while OmniWM runs, however it was started.
-let omniwmBundleID = "com.barut.OmniWM"
+// Discover every registered WM whose manifest declares CAP_OWN_FFM=true
+// (e.g. OmniWM) by reading wm/*/manifest.sh once at startup. launchd starts
+// this agent at every login whichever manager runs, so it stands down by
+// itself while any WM with native focus-follows-mouse is running.
+let ownFFMBundleIDs: Set<String> = {
+    var ids: Set<String> = ["com.barut.OmniWM"]
+    let wmBin = URL(fileURLWithPath: "\(NSHomeDirectory())/.local/bin/omacosy-wm")
+        .resolvingSymlinksInPath()
+    let wmDir = wmBin.deletingLastPathComponent().deletingLastPathComponent()
+        .appendingPathComponent("wm")
+    guard let entries = try? FileManager.default.contentsOfDirectory(
+        at: wmDir, includingPropertiesForKeys: nil) else { return ids }
+    for dir in entries {
+        let m = dir.appendingPathComponent("manifest.sh")
+        guard let text = try? String(contentsOf: m, encoding: .utf8) else { continue }
+        var bid = ""
+        var owns = false
+        for raw in text.split(separator: "\n") {
+            let line = raw.trimmingCharacters(in: .whitespaces)
+            if line.hasPrefix("WM_BUNDLE_ID=") {
+                bid = String(line.dropFirst("WM_BUNDLE_ID=".count))
+                    .trimmingCharacters(in: CharacterSet(charactersIn: "\"' "))
+            } else if line == "CAP_OWN_FFM=true" {
+                owns = true
+            }
+        }
+        if owns, !bid.isEmpty { ids.insert(bid) }
+    }
+    return ids
+}()
 // Cached for 0.5 s, as in borders.swift: process() runs up to ~25 times a
 // second while the mouse moves, and the lookup walks every running app.
-var omniwmCached = false
-var omniwmCheckedAt = Date.distantPast
-func omniwmRunning() -> Bool {
-    if Date().timeIntervalSince(omniwmCheckedAt) < 0.5 { return omniwmCached }
-    omniwmCheckedAt = Date()
-    omniwmCached = !NSRunningApplication.runningApplications(withBundleIdentifier: omniwmBundleID).isEmpty
-    return omniwmCached
+var wmOwnFFMCached = false
+var wmOwnFFMCheckedAt = Date.distantPast
+func wmOwnsFFM() -> Bool {
+    if Date().timeIntervalSince(wmOwnFFMCheckedAt) < 0.5 { return wmOwnFFMCached }
+    wmOwnFFMCheckedAt = Date()
+    wmOwnFFMCached = NSWorkspace.shared.runningApplications.contains {
+        if let bid = $0.bundleIdentifier { return ownFFMBundleIDs.contains(bid) }
+        return false
+    }
+    return wmOwnFFMCached
 }
 
 func process(confirmed: Bool) {
-    if omniwmRunning() {
+    if wmOwnsFFM() {
         pendingKey = ""
         dwellWork?.cancel()
         return

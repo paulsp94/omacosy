@@ -65,5 +65,8 @@ Small repo, strong opinions. PRs are welcome when they keep these.
   palette from that file, keeping the omarchy theme format), `borders.sh`,
   `backgrounds/`. Palettes compatible with omarchy's 22-color scheme
   drop straight in.
+- Adding a new window manager: see `docs/wm-adapter.md` for the adapter
+  interface (`wm/<id>/manifest.sh`, `adapter`, `lifecycle.sh`) and
+  conformance suite (`./tests/wm-adapter-test.sh`).
 - One change per PR, and say what you tested on (macOS version,
   displays, trackpads).

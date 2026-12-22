@@ -1,14 +1,17 @@
 # omacosy — everything the setup needs, installable via `brew bundle`
 
-# The window manager: install.sh --omniwm | --aerospace sets
-# HOMEBREW_OMACOSY_WM, and AeroSpace is the default. The other one installs
-# on first use: omacosy-wm-switch omniwm | aerospace
+# The window manager: install.sh --wm <name> (--aerospace | --omniwm) sets
+# HOMEBREW_OMACOSY_WM (default: aerospace). Reads wm/<name>/manifest.sh so
+# adding a new WM never requires editing the Brewfile. Other WMs install on
+# first use via: omacosy-wm-switch <name>
 wm = ENV.fetch("HOMEBREW_OMACOSY_WM", "aerospace")
-if wm == "omniwm"
-  cask "omniwm"
-else
-  tap "nikitabobko/tap"
-  cask "aerospace"
+manifest = File.join(__dir__, "wm", wm, "manifest.sh")
+if File.exist?(manifest)
+  text = File.read(manifest)
+  tap_name = text[/^WM_BREW_TAP="([^"]*)"/, 1].to_s
+  cask_name = text[/^WM_BREW_CASK="([^"]*)"/, 1].to_s
+  tap tap_name unless tap_name.empty?
+  cask cask_name unless cask_name.empty?
 end
 
 # Window management + bar + borders

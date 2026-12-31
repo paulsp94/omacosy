@@ -311,10 +311,10 @@ func aerospaceSnapshot(mon: Int) -> (order: [String], wins: [String: [Win]], foc
     var wins: [String: [Win]] = [:]
     var focused = ""
     for line in aerospace(["list-windows", "--all", "--format",
-        "%{workspace}\t%{window-id}\t%{app-name}\t%{window-title}\t%{app-bundle-path}\t%{workspace-is-focused}"])
+        "%{workspace}\t%{window-id}\t%{app-name}\t%{window-title}\t%{app-bundle-path}\t%{workspace-is-focused}\t%{window-id-native}"])
         .split(separator: "\n") {
         let f = line.split(separator: "\t", omittingEmptySubsequences: false).map(String.init)
-        guard f.count >= 6, !f[0].isEmpty, let wid = UInt32(f[1]) else { continue }
+        guard f.count >= 7, !f[0].isEmpty, let wid = UInt32(f[6]) else { continue }
         wins[f[0], default: []].append(Win(id: wid, wmId: f[1], app: f[2], title: f[3], bundle: f[4]))
         if f[5] == "true" { focused = f[0] }
     }

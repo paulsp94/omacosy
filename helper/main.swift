@@ -468,7 +468,103 @@ case "split-hint":
     // on the one it was computed for instead of retargeting the
     // newcomer.
     guard let idStr = ProcessInfo.processInfo.environment["AEROSPACE_WINDOW_ID"],
-        let wid = UInt32(idStr) else { exit(0) }
+        let hookId = UInt32(idStr) else { exit(0) }
+    let aerospaceBin = ["/opt/homebrew/bin/aerospace", "/usr/local/bin/aerospace"]
+        .first { FileManager.default.isExecutableFile(atPath: $0) } ?? "aerospace"
+    // With experimental-native-tabs on, the hook's id is AeroSpace's own
+    // counter, which only AeroSpace understands. `split` below takes that
+    // one; the frame and the "newer id" rule need the CGWindowID, so ask
+    // for it. An AeroSpace too old to know the variable (before 0.22)
+    // answers with a parse error, and there the hook's id IS the
+    // CGWindowID. "Invalid <window-id>" is the other error: the window is
+    // gone, or it was a tab that has since joined its group (below), and
+    // there is nothing left to hint.
+    func nativeId() -> UInt32? {
+        let p = Process()
+        let out = Pipe()
+        let err = Pipe()
+        p.executableURL = URL(fileURLWithPath: aerospaceBin)
+        p.arguments = ["echo", "--window-id", idStr, "--", "%{window-id-native}"]
+        p.standardOutput = out
+        p.standardError = err
+        guard (try? p.run()) != nil else { return nil }
+        // both are a line at most, so neither pipe can fill and block
+        let data = out.fileHandleForReading.readDataToEndOfFile()
+        let why = err.fileHandleForReading.readDataToEndOfFile()
+        p.waitUntilExit()
+        if p.terminationStatus != 0 {
+            if String(data: why, encoding: .utf8)?.contains("Invalid <window-id>") == true { exit(0) }
+            return nil
+        }
+        guard let s = String(data: data, encoding: .utf8) else { return nil }
+        return UInt32(s.trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+    // Opening or switching a native tab fires this hook while AeroSpace
+    // still counts the incoming tab as a second window; the refresh that
+    // folds it into its group is running. EVERY aerospace command, a query
+    // included, cancels that refresh and lays out at once, with the tab as
+    // a second tile (measured: 1424 -> 708 -> 1424 wide, ~0.4 s).
+    //
+    // A tab also needs no hint: it sits in the slot this helper already
+    // split. So when, after the grace, the front window has the size
+    // hinted last, and the window hinted then is itself or has gone off
+    // screen behind it, record it and say nothing. Waiting alone is not
+    // enough: the late command lands on the next switch of someone
+    // flipping through tabs. A second real window leaves the first one on
+    // screen, so it is hinted as usual.
+    //
+    // The grace is only for apps that may have tabs: a background tab is a
+    // real window that is off screen, and a window's first extra tab opens
+    // on its exact frame. An app with neither goes straight on, and a
+    // burst of terminals keeps its speed. The bar has the same rule
+    // (kickRebuild in bar.swift).
+    let statePath = "/tmp/omacosy-split-state-\(getuid())"
+    func frontWindow() -> (wid: UInt32?, frame: [String: CGFloat], tabs: Bool, hidden: Set<UInt32>) {
+        guard let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier,
+            let list = CGWindowListCopyWindowInfo([.optionAll, .excludeDesktopElements],
+                kCGNullWindowID) as? [[String: Any]] else { return (nil, [:], false, []) }
+        var front: (wid: UInt32, frame: [String: CGFloat])?
+        var tabs = false
+        var hidden: Set<UInt32> = []
+        for w in list where (w[kCGWindowOwnerPID as String] as? pid_t) == pid
+            && (w[kCGWindowLayer as String] as? Int) == 0 {
+            // apps keep small and strip-shaped helper windows off screen
+            guard let id = (w[kCGWindowNumber as String] as? NSNumber)?.uint32Value,
+                let b = w[kCGWindowBounds as String] as? [String: CGFloat],
+                (b["Width"] ?? 0) >= 200, (b["Height"] ?? 0) >= 200 else { continue }
+            if (w[kCGWindowIsOnscreen as String] as? Bool) != true {
+                tabs = true
+                hidden.insert(id)
+            } else if let f = front {
+                if f.frame == b { tabs = true }
+            } else {
+                front = (id, b)
+            }
+        }
+        return (front?.wid, front?.frame ?? [:], tabs, hidden)
+    }
+    let front = frontWindow()
+    if front.tabs {
+        usleep(450_000)
+        let now = frontWindow()
+        // another tab came forward meanwhile: its own hook takes over
+        guard now.wid == front.wid else { exit(0) }
+        // "wid w h ts verified maxWid ws", see below
+        var last = ((try? String(contentsOfFile: statePath, encoding: .utf8)) ?? "")
+            .split(separator: " ").map(String.init)
+        if last.count == 7, let id = now.wid, let was = UInt32(last[0]),
+            was == id || now.hidden.contains(was),
+            Double(last[1]) == now.frame["Width"].map(Double.init),
+            Double(last[2]) == now.frame["Height"].map(Double.init) {
+            last[0] = String(id)
+            last[3] = String(Date().timeIntervalSince1970)
+            last[4] = "1"
+            last[5] = String(max(id, UInt32(last[5]) ?? 0))
+            try? last.joined(separator: " ").write(toFile: statePath, atomically: true, encoding: .utf8)
+            exit(0)
+        }
+    }
+    let wid = nativeId() ?? hookId
     // A NEW window fires this hook too (it takes focus on open), and at
     // that moment its frame is still wherever the app spawned it —
     // AeroSpace has not tiled it yet. Waiting for the frame to settle
@@ -555,8 +651,6 @@ case "split-hint":
     func direction(_ w: CGFloat, _ h: CGFloat) -> String {
         w >= h * splitWidthMultiplier ? "horizontal" : "vertical"
     }
-    let aerospaceBin = ["/opt/homebrew/bin/aerospace", "/usr/local/bin/aerospace"]
-        .first { FileManager.default.isExecutableFile(atPath: $0) } ?? "aerospace"
     func split(_ dir: String) -> Int32 {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: aerospaceBin)
@@ -568,14 +662,13 @@ case "split-hint":
     }
     let logPath = "/tmp/omacosy-split-hint.log"
     func note(_ w: CGFloat, _ h: CGFloat, _ how: String, _ dir: String, _ rc: Int32?) {
-        guard let d = "\(Date().timeIntervalSince1970) wid=\(idStr) \(Int(w))x\(Int(h)) (\(how)) -> \(dir == "horizontal" ? "h" : "v") rc=\(rc.map(String.init) ?? "-")\n".data(using: .utf8),
+        guard let d = "\(Date().timeIntervalSince1970) wid=\(wid) \(Int(w))x\(Int(h)) (\(how)) -> \(dir == "horizontal" ? "h" : "v") rc=\(rc.map(String.init) ?? "-")\n".data(using: .utf8),
             let fh = FileHandle(forWritingAtPath: logPath) ?? {
                 FileManager.default.createFile(atPath: logPath, contents: nil)
                 return FileHandle(forWritingAtPath: logPath)
             }() else { return }
         fh.seekToEndOfFile(); fh.write(d); fh.closeFile()
     }
-    let statePath = "/tmp/omacosy-split-state-\(getuid())"
     let now = Date().timeIntervalSince1970
     // the focused workspace, as aerospace.toml's workspace-change hook
     // writes it for the bar: a file read, so no subprocess on this path.
@@ -619,7 +712,13 @@ case "split-hint":
     var w: CGFloat
     var h: CGFloat
     var how: String
-    if let s = state, s.verified, wid > s.wid, wid > maxWid,
+    if front.tabs, let f = winFrame {
+        // The wait above already let the frame settle, so read it. Never
+        // predicted: a new tab has a newer id like a new window, but it
+        // takes no slot, and halving one would turn the next split.
+        (w, h) = (f.2, f.3)
+        how = "read"
+    } else if let s = state, s.verified, wid > s.wid, wid > maxWid,
         s.ws.isEmpty || currentWs.isEmpty || s.ws == currentWs {
         // fresh spawn inside a burst: its slot is the half left over
         // from the split we just issued on the previous window. Only a

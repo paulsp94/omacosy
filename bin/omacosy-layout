@@ -33,7 +33,8 @@ togglesplit)
   # when the split hint says the focused window is the one it wrapped,
   # so an unwrapped or floating window never gets kicked around.
   STATE="/tmp/omacosy-split-state-$(id -u)"
-  WID="$("$A" list-windows --focused --format '%{window-id}' 2>/dev/null)"
+  # native: split-hint keys its state on the CGWindowID
+  WID="$("$A" list-windows --focused --format '%{window-id-native}' 2>/dev/null)"
   if [ -f "$STATE" ] && [ "$(cut -d' ' -f1 "$STATE")" = "$WID" ]; then
     "$A" layout floating 2>/dev/null
     "$A" layout tiling 2>/dev/null

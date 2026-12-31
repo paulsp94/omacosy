@@ -3370,7 +3370,7 @@ watch(cheatPath, create: true) { toggleCheatsheet() }
 let movedPath = "/tmp/omacosy-bar-moved"
 watch(movedPath, create: true) {
     tlog("moved poke")
-    kickRebuild()
+    kickRebuild(force: true)
 }
 
 let wsPath = "/tmp/omacosy-bar-ws"
@@ -3577,7 +3577,7 @@ func reconcile(_ why: String, restart: Bool = true) {
                     refocusAgreed = 0
                 }
             }
-            kickRebuild()
+            kickRebuild(force: true)
             let unresolved = anyUnresolved()
             guard unresolved || refocusAgreed < 2, reconcileStep < reconcileBackoff.count else { return }
             let delay = reconcileBackoff[reconcileStep]
@@ -3702,16 +3702,65 @@ func syncWorkspaceFold(_ why: String) {
     // off-main: it waits for the WM (up to 30 s) and moves window by window
     DispatchQueue.global(qos: .userInitiated).async {
         _ = shell("\(NSHomeDirectory())/.local/bin/omacosy-ws-collapse", ["sync", "\(n)"])
-        DispatchQueue.main.async { kickRebuild() }
+        DispatchQueue.main.async { kickRebuild(force: true) }
     }
 }
 
 // window create/destroy: the only thing that needs the slow path, and it
 // is debounced off the critical path
 var pending: DispatchWorkItem?
-func kickRebuild() {
+
+// A native tab is a window of its own, so opening or switching one lands
+// here like any other window event — while AeroSpace is still folding the
+// tab into its group. Every aerospace command, a query included, cancels
+// that and lays out at once, with the tab as a second tile: the window
+// shrank to half and grew back (measured: 1424 -> 708 -> 1424, ~0.4 s).
+// Waiting alone is not enough, because the late query then lands on the
+// NEXT switch of someone flipping through tabs.
+//
+// But a tab changes no tile: the same app still covers the same frames,
+// and there is nothing to ask. So compare what is on screen with what was
+// there at the last snapshot, and stay silent when it is the same. A new
+// window can open on the exact frame of an old one before it is tiled, so
+// "the same" is only believed after the grace.
+let TAB_FOLD_GRACE = 0.45
+var snapshotTiles: Set<String> = []
+func tilesOnScreen() -> (tiles: Set<String>, tabs: Bool) {
+    let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
+    var tiles: Set<String> = []
+    var tabs = false
+    for w in CGWindowListCopyWindowInfo([.optionAll, .excludeDesktopElements], kCGNullWindowID)
+        as? [[String: Any]] ?? [] where (w[kCGWindowLayer as String] as? Int) == 0 {
+        guard let pid = w[kCGWindowOwnerPID as String] as? pid_t,
+            let b = w[kCGWindowBounds as String] as? [String: CGFloat] else { continue }
+        let (width, height) = (b["Width"] ?? 0, b["Height"] ?? 0)
+        if (w[kCGWindowIsOnscreen as String] as? Bool) == true {
+            tiles.insert("\(pid) \(b["X"] ?? 0) \(b["Y"] ?? 0) \(width) \(height)")
+        } else if pid == front, width >= 200, height >= 200 {
+            // a background tab is a real window that is off screen; apps
+            // keep small and strip-shaped helper windows there too
+            tabs = true
+        }
+    }
+    return (tiles, tabs)
+}
+
+// `force`: something moved where nothing on screen shows it. Held until a
+// snapshot is taken, so a window event that lands in between and replaces
+// the pending one cannot lose it.
+var rebuildForced = false
+func kickRebuild(force: Bool = false, waited: Bool = false) {
     pending?.cancel()
+    if force { rebuildForced = true }
     let w = DispatchWorkItem {
+        let now = tilesOnScreen()
+        if !rebuildForced, !omniwmActive() {
+            let same = now.tiles == snapshotTiles
+            if !waited, same || now.tabs { kickRebuild(waited: true); return }
+            if same { return }
+        }
+        rebuildForced = false
+        snapshotTiles = now.tiles
         rebuildQueue.async {
             let t0 = DispatchTime.now().uptimeNanoseconds
             let snapshot = fetchSnapshot()
@@ -3729,7 +3778,7 @@ func kickRebuild() {
     // 0.3s was priced against a snapshot that cost four subprocesses;
     // one call later the coalescing window can be the part a person
     // actually waits through
-    DispatchQueue.main.asyncAfter(deadline: .now() + 0.15, execute: w)
+    DispatchQueue.main.asyncAfter(deadline: .now() + (waited ? TAB_FOLD_GRACE : 0.15), execute: w)
 }
 
 let cid = SLSMainConnectionID()

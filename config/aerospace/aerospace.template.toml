@@ -31,6 +31,14 @@ default-root-container-layout = 'tiles'
 # rule the dwindle hint below applies to every window after it
 default-root-container-orientation = 'auto'
 
+# A native macOS tab (Finder, Terminal) is a real window underneath, so
+# without this every tab takes a tile of its own and the visible window
+# shrinks with each one. Needs AeroSpace 0.22+, and is read only at
+# launch: restart AeroSpace after changing it, reload-config will not do.
+# With it on, %{window-id} is AeroSpace's own counter, NOT a CGWindowID;
+# anything that talks to the window server wants %{window-id-native}.
+experimental-native-tabs = true
+
 on-focused-monitor-changed = ['move-mouse monitor-lazy-center']
 
 # Hyprland's dwindle splits the focused window along ITS longer edge,

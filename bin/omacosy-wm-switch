@@ -22,15 +22,20 @@ STATE_DIR="$HOME/.local/state/omacosy"
 SNAP="$STATE_DIR/wm-switch-snapshot"
 mkdir -p "$STATE_DIR"
 
+# keyed by the native id: AeroSpace's own %{window-id} starts again from 1
+# when it relaunches, and the way back always relaunches it
 snapshot() {
-  "$A" list-windows --all --format '%{window-id}|%{workspace}|%{app-name}' \
+  "$A" list-windows --all --format '%{window-id-native}|%{workspace}|%{app-name}' \
     > "$SNAP" 2>/dev/null && log "Snapshot: $(wc -l < "$SNAP" | tr -d ' ') windows recorded"
 }
 
 restore_snapshot() {
   [ -s "$SNAP" ] || return 0
   log "Restoring window->workspace map"
-  while IFS='|' read -r wid ws _; do
+  local now native wid ws
+  now="$("$A" list-windows --all --format '%{window-id-native}|%{window-id}' 2>/dev/null)"
+  while IFS='|' read -r native ws _; do
+    wid="$(printf '%s\n' "$now" | awk -F'|' -v n="$native" '$1 == n { print $2; exit }')"
     [ -n "$wid" ] && "$A" move-node-to-workspace --window-id "$wid" "$ws" 2>/dev/null
   done < "$SNAP"
 }

@@ -713,8 +713,8 @@ cat > "$HOME/Library/LaunchAgents/com.omacosy.ffm.plist" <<PLIST
 </plist>
 PLIST
 launchctl unload "$HOME/Library/LaunchAgents/com.omacosy.ffm.plist" 2>/dev/null || true
-# OmniWM has its own focus-follows-mouse, and the two fight
-if [ "$WM" = aerospace ]; then
+# a WM with its own focus-follows-mouse (OmniWM) fights ours
+if [ "${CAP_OWN_FFM:-false}" != true ]; then
   launchctl load "$HOME/Library/LaunchAgents/com.omacosy.ffm.plist"
 fi
 
@@ -873,12 +873,16 @@ cat > "$HOME/Library/LaunchAgents/com.omacosy.gesture.plist" <<PLIST
 </dict></plist>
 PLIST
 launchctl unload "$HOME/Library/LaunchAgents/com.omacosy.gesture.plist" 2>/dev/null || true
-launchctl load "$HOME/Library/LaunchAgents/com.omacosy.gesture.plist" 2>/dev/null || true
+GESTURES_ON=0
+if "$REPO_DIR/bin/omacosy-wm" gesture-agent "$WM"; then
+  GESTURES_ON=1
+  launchctl load "$HOME/Library/LaunchAgents/com.omacosy.gesture.plist" 2>/dev/null || true
+  sleep 2
+fi
 # a rebuild strands the daemon in its permission-wait loop with no
 # visible symptom but dead swipes — check and say so out loud
-sleep 2
 # (when the list below names omacosy-gesture, that list says what to do)
-if tail -5 /tmp/omacosy-gesture.log 2>/dev/null | grep -q "Waiting for accessibility" \
+if [ "$GESTURES_ON" = 1 ] && tail -5 /tmp/omacosy-gesture.log 2>/dev/null | grep -q "Waiting for accessibility" \
    && case " $REGRANT " in *" omacosy-gesture "*) false ;; *) true ;; esac; then
   log "WARNING: omacosy-gesture is waiting for its Accessibility grant."
   log "  Switching its entry off and on does not help: quit System Settings,"

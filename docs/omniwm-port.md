@@ -138,9 +138,9 @@ carried over as the resize speed, and `appearance.mode`,
 retired. The app now follows the macOS appearance, and native dragging
 and resizing replace the mouse modifier keys.
 
-The live file is `settings.luau`. This repo still tracks
-`config/omniwm/settings.toml`, so a fresh install seeds the old format and
-OmniWM converts it once with that notice. `.gitignore` now ignores the
+The live file is `settings.luau`. This repo still ships the old format, as
+`config/omniwm/settings.template.toml`. `install.sh` copies it once to
+`settings.toml`, and OmniWM converts that with the notice. `.gitignore` now ignores the
 live `settings.luau` the app writes through the symlink. The `Super+K`
 cheatsheet and `theme-set` read and write `settings.luau` when it exists
 and keep the TOML path for 0.8. `omniwmctl` speaks protocol 23, so the

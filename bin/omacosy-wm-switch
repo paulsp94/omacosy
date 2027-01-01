@@ -20,7 +20,6 @@ done
 REPO="$(cd -P "$(dirname "$SELF")/.." && pwd)"
 WM_BIN="$REPO/bin/omacosy-wm"
 STATE_DIR="$HOME/.local/state/omacosy"
-SNAP="$STATE_DIR/wm-switch.snapshot"
 UID_N="$(id -u)"
 mkdir -p "$STATE_DIR"
 
@@ -45,11 +44,17 @@ if ! "$WM_BIN" lifecycle "$TARGET" is-installed 2>/dev/null; then
   "$WM_BIN" lifecycle "$TARGET" install || { log "install failed"; exit 1; }
 fi
 
-# 2. Snapshot current window -> workspace layout (best effort)
+# 2. Snapshot current window -> workspace layout (best effort). One map per
+# WM: a switch scrambles the layout, so the way back restores the map taken
+# when that WM was left. Keyed by CGWindowID, the one id that every WM
+# reports and that survives a WM restart.
+snap_file() { printf '%s\n' "$STATE_DIR/wm-switch.snapshot.$1"; }
+
 snapshot() {
-  : > "$SNAP"
   [ -n "$CURRENT" ] || return 0
-  "$WM_BIN" snapshot 2>/dev/null | /usr/bin/python3 -c '
+  local snap
+  snap="$(snap_file "$CURRENT")"
+  "$REPO/wm/$CURRENT/adapter" snapshot 2>/dev/null | /usr/bin/python3 -c '
 import json, sys
 try:
     d = json.load(sys.stdin)
@@ -57,18 +62,33 @@ except Exception:
     sys.exit(0)
 for w in d.get("windows", []):
     ws = w.get("workspace", "")
-    wid = w.get("id", "")
-    if ws and wid:
-        print(f"{wid}\t{ws}")
-' > "$SNAP" 2>/dev/null || true
+    cg = w.get("cgWindowId", 0)
+    if ws and cg:
+        print(f"{cg}\t{ws}")
+' > "$snap" 2>/dev/null || true
 }
 
-restore_snapshot() {
-  [ -s "$SNAP" ] || return 0
-  while IFS=$'\t' read -r wid ws; do
-    [ -n "$wid" ] && [ -n "$ws" ] || continue
-    "$WM_BIN" move-window "$wid" "$ws" >/dev/null 2>&1 || true
-  done < "$SNAP"
+restore_snapshot() { # wm-id, which must be running
+  local snap adapter wid ws
+  snap="$(snap_file "$1")"
+  adapter="$REPO/wm/$1/adapter"
+  [ -s "$snap" ] || return 0
+  log "Restoring window->workspace map"
+  # the WM's own ids for the windows that are still open and have moved
+  "$adapter" snapshot 2>/dev/null | /usr/bin/python3 -c '
+import json, sys
+want = dict(l.rstrip("\n").split("\t", 1) for l in open(sys.argv[1]))
+try:
+    d = json.load(sys.stdin)
+except Exception:
+    sys.exit(0)
+for w in d.get("windows", []):
+    ws = want.get(str(w.get("cgWindowId", 0)))
+    if ws and ws != w.get("workspace"):
+        print("%s\t%s" % (w["id"], ws))
+' "$snap" | while IFS=$'\t' read -r wid ws; do
+    "$adapter" move-window "$wid" "$ws" </dev/null >/dev/null 2>&1 || true
+  done
 }
 
 sync_helpers_for() { # wm-id
@@ -90,7 +110,7 @@ sync_helpers_for() { # wm-id
 
 snapshot
 WANT=0
-[ -s "$SNAP" ] && WANT=1
+[ -n "$CURRENT" ] && [ -s "$(snap_file "$CURRENT")" ] && WANT=1
 
 if [ -n "$CURRENT" ]; then
   log "Handing over from $CURRENT to $TARGET"
@@ -108,18 +128,23 @@ revert() {
     sync_helpers_for "$CURRENT"
     printf '%s\n' "$CURRENT" > "$STATE_DIR/active-wm"
     sleep 2
-    restore_snapshot
+    restore_snapshot "$CURRENT"
   fi
   exit 1
 }
 trap revert INT TERM
 
+# A target left open beside the old WM can sit in a conflict dialog and never
+# check again, so it gets a fresh process
+"$WM_BIN" lifecycle "$TARGET" stop 2>/dev/null || true
 "$WM_BIN" lifecycle "$TARGET" start || revert
 "$WM_BIN" lifecycle "$TARGET" wait-ready "$WANT" || revert
 trap - INT TERM
 
 printf '%s\n' "$TARGET" > "$STATE_DIR/active-wm"
 sync_helpers_for "$TARGET"
+sleep 2
+restore_snapshot "$TARGET"
 
 log "$TARGET is now your window manager."
 if [ -n "$CURRENT" ]; then

@@ -25,9 +25,9 @@ case "$hook" in
     ;;
 
   start)
-    osascript -e 'quit app "OmniWM"' 2>/dev/null || true
-    pkill -x OmniWM 2>/dev/null || true
-    sleep 1
+    # No quit here: install.sh (so every omacosy-update) calls start on a
+    # running session, and a restart would throw its layout away. A switch
+    # that needs a fresh process calls stop first.
     open -a OmniWM
     "$HOME/.local/bin/omacosy-karabiner-omniwm" install 2>/dev/null || true
     osascript -e 'tell application "System Events"
@@ -42,6 +42,11 @@ case "$hook" in
     "$HOME/.local/bin/omacosy-karabiner-omniwm" remove 2>/dev/null || true
     osascript -e 'quit app "OmniWM"' 2>/dev/null || true
     pkill -x OmniWM 2>/dev/null || true
+    # `open -a` on a process still exiting would not start a new one
+    for _ in 1 2 3 4 5 6 7 8 9 10; do
+      pgrep -x OmniWM >/dev/null || break
+      sleep 0.5
+    done
     ;;
 
   pause)

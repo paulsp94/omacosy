@@ -112,6 +112,12 @@ case "$cmd" in
     printf '%s\n' "$REPO_DIR"
     ;;
 
+  adapter)
+    # for callers that issue several verbs: detect once, then call it directly
+    wm="$(detect_active 2>/dev/null)" || exit 1
+    printf '%s\n' "$WM_DIR/$wm/adapter"
+    ;;
+
   manifest)
     wm="${1:-}"
     [ -n "$wm" ] || wm="$(detect_configured)"
@@ -145,7 +151,7 @@ case "$cmd" in
 
   "" | -h | --help)
     cat >&2 <<'USAGE'
-usage: omacosy-wm list | active [--configured] | manifest [wm] | cap <name> [wm]
+usage: omacosy-wm list | active [--configured] | adapter | manifest [wm] | cap <name> [wm]
        omacosy-wm lifecycle <wm> <hook> [args...]
        omacosy-wm apply-theme <theme-dir>
        omacosy-wm <adapter-verb> [args...]

@@ -109,8 +109,8 @@ Must be executable (`chmod +x`). Unimplemented optional verbs **must exit `126`*
 |---|---|
 | `is-installed` | Exit `0` if WM app/binary is installed |
 | `install` | Install the WM lazily (and append `brew-cask <cask>` to `~/.local/state/omacosy/manifest` so `uninstall.sh` removes it) |
-| `start` | Launch WM, add Login Item, and install any Karabiner exec chords if `CAP_EXEC_HOTKEYS=false` |
-| `stop` | Quit WM cleanly, remove Login Item, and remove any Karabiner chords |
+| `start` | Launch WM if it is not running (never restart it: `install.sh` and `omacosy-update` call this on a live session), add Login Item, and install any Karabiner exec chords if `CAP_EXEC_HOTKEYS=false` |
+| `stop` | Quit WM and wait for it to exit (`omacosy-wm-switch` calls this on the target too, for a fresh process), remove Login Item, and remove any Karabiner chords |
 | `pause` / `resume` | Used by `omacosy-toggle off` / `on` (disable keybinds or quit/relaunch) |
 | `wait-ready [min-windows]` | Wait until WM is accepting IPC (and managing windows if `min-windows > 0`); non-zero triggers `omacosy-wm-switch` auto-revert |
 | `apply-theme <theme-dir>` | Optional: update WM border/bar colors from `<theme-dir>` (`borders.sh`, `sketchybar.sh`); exit `0` if unused |

@@ -8,15 +8,16 @@ WM_BREW_TAP="qeude/tap"
 WM_BREW_CASK="qeude/tap/defi"
 WM_CONFIG_SRC="config/defi"
 WM_CONFIG_TARGET="$HOME/.config/defi"
-# Defi has its own trackpad swipes: every omacosy-gesture direction is off
-WM_GESTURE_CONFIG="config/gesture/config.defi.json"
+WM_GESTURE_CONFIG=""
 
 # Capabilities
 CAP_OWN_BORDERS=true
 CAP_OWN_FFM=true
+CAP_OWN_GESTURES=true
 CAP_OWN_BAR=false
 CAP_EXEC_HOTKEYS=true
 CAP_PER_MONITOR_SLOTS=true
 CAP_WINDOW_MOVE_BY_ID=true
+CAP_SPLIT_HINT=false
 CAP_PRESELECT=false
 CAP_EVENT_STREAM=true

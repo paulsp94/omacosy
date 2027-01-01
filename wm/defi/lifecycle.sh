@@ -44,6 +44,12 @@ case "$hook" in
     fi
     ;;
 
+  is-configured)
+    # Defi registers itself (SMAppService), which a login item check cannot see
+    [ -x "$D" ] || exit 1
+    "$D" service status 2>/dev/null | grep -q 'launch-at-login=enabled'
+    ;;
+
   start)
     # A re-run leaves the login item alone: enabling one that was turned off
     # in System Settings opens System Settings.
@@ -98,7 +104,7 @@ case "$hook" in
     ;;
 
   *)
-    echo "usage: wm/defi/lifecycle.sh <is-installed|install|start|stop|pause|resume|wait-ready|apply-theme>" >&2
+    echo "usage: wm/defi/lifecycle.sh <is-installed|install|is-configured|start|stop|pause|resume|wait-ready|apply-theme>" >&2
     exit 2
     ;;
 esac

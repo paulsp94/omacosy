@@ -4,8 +4,6 @@
 
 Adding a new window manager should require **one new directory (`wm/<id>/`)** and a default config — without modifying `Brewfile`, `install.sh`, `bin/omacosy-wm-switch`, `bin/omacosy-ws`, `bin/theme-set`, `helper/borders.swift`, `helper/ffm.swift`, `helper/overview.swift`, or `helper/bar.swift`.
 
-One gap: `helper/bar.swift` still reads workspaces from AeroSpace and OmniWM only, and treats any other WM as AeroSpace.
-
 ---
 
 ## Architecture
@@ -60,7 +58,6 @@ CAP_WINDOW_MOVE_BY_ID=true # true -> supports `adapter move-window <id> <ws>`
 CAP_SPLIT_HINT=false       # true -> WM runs `omacosy-helper split-hint` on focus change (AeroSpace)
 CAP_PRESELECT=false        # true -> supports `adapter preselect` + spawn wait verbs
 CAP_EVENT_STREAM=false     # true -> supports `adapter subscribe` NDJSON stream
-CAP_SPLIT_HINT=false       # true -> omacosy-spawn waits for `omacosy-helper split-hint` (AeroSpace)
 ```
 
 ### 2. `wm/<id>/adapter` (executable — bash, C, or Swift)

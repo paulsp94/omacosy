@@ -593,7 +593,7 @@ you press Ctrl-C, the switch goes back to the manager that was running.
 
 The bar, themes, launch chords and `omacosy-toggle` work as before. Defi
 replaces the overview, focus ring, hover focus, swipes and cheatsheet with its
-own, so `omacosy-ffm` and `omacosy-gesture` stay idle. These chords differ:
+own, so `omacosy-ffm` stays idle and `omacosy-gesture` is disabled. These chords differ:
 
 | Chord | Under Defi |
 |---|---|

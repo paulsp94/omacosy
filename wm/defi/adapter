@@ -66,7 +66,9 @@ case "$verb" in
     ;;
 
   cycle-windows)
-    case "${1:-next}" in prev) "$D" recent-windows previous ;; *) "$D" recent-windows next ;; esac >/dev/null
+    case "${1:-next}" in prev) to=previous ;; *) to=next ;; esac
+    # the switcher stays open until the choice is confirmed
+    "$D" --wait recent-windows "$to" >/dev/null && "$D" recent-windows confirm >/dev/null
     ;;
 
   surface-float)
@@ -85,7 +87,8 @@ case "$verb" in
     # shortcut: a tenth workspace on a display has no slot, so it is left out
     { "$D" list-workspaces --json && "$D" list-windows --json; } 2>/dev/null | jq -cs '
       def slot($display; $position): select($position <= 9) | ($display - 1) * 10 + $position | tostring;
-      .[0].monitors as $monitors | {
+      # until Defi starts managing, it lists the displays of the last session, without a frame
+      (.[0].monitors | map(select(.frame))) as $monitors | {
         displays: [$monitors[] | .display as $d | {
           id: "display:\(.id)", name: (.name // ""), isMain: (.frame.x == 0 and .display == 1),
           activeWorkspace: ([.workspaces[] | select(.active) | slot($d; .position)][0] // "")

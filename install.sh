@@ -494,6 +494,8 @@ pkill -f "Karabiner-Menu|Karabiner-NotificationWindow" 2>/dev/null || true
 
 # theme scripts on PATH (aerospace's theme chord calls ~/.local/bin/theme-next)
 mkdir -p "$HOME/.local/bin"
+# before the daemons start: they find wm/<id>/ through this link, once
+link "$REPO_DIR/bin/omacosy-wm" "$HOME/.local/bin/omacosy-wm"
 
 # --- code signing -----------------------------------------------------------
 # macOS keeps each permission grant with a rule taken from the program's
@@ -748,6 +750,8 @@ cat > "$HOME/Library/LaunchAgents/com.omacosy.bar.plist" <<PLIST
 </dict>
 </plist>
 PLIST
+launchctl unload "$HOME/Library/LaunchAgents/com.omacosy.bar.plist" 2>/dev/null || true
+launchctl load "$HOME/Library/LaunchAgents/com.omacosy.bar.plist"
 link "$REPO_DIR/bin/theme-set"  "$HOME/.local/bin/theme-set"
 link "$REPO_DIR/bin/theme-next" "$HOME/.local/bin/theme-next"
 link "$REPO_DIR/bin/theme-bg-next" "$HOME/.local/bin/theme-bg-next"
@@ -759,7 +763,6 @@ link "$REPO_DIR/bin/omacosy-ws-collapse" "$HOME/.local/bin/omacosy-ws-collapse"
 link "$REPO_DIR/bin/omacosy-update" "$HOME/.local/bin/omacosy-update"
 link "$REPO_DIR/bin/omacosy-weather" "$HOME/.local/bin/omacosy-weather"
 link "$REPO_DIR/bin/omacosy-spawn" "$HOME/.local/bin/omacosy-spawn"
-link "$REPO_DIR/bin/omacosy-wm" "$HOME/.local/bin/omacosy-wm"
 link "$REPO_DIR/bin/omacosy-wm-switch" "$HOME/.local/bin/omacosy-wm-switch"
 link "$REPO_DIR/bin/omacosy-karabiner-omniwm" "$HOME/.local/bin/omacosy-karabiner-omniwm"
 link "$REPO_DIR/bin/omacosy-layout" "$HOME/.local/bin/omacosy-layout"
@@ -768,9 +771,6 @@ link "$REPO_DIR/bin/omacosy-finder-window" "$HOME/.local/bin/omacosy-finder-wind
 link "$REPO_DIR/bin/omacosy-browser" "$HOME/.local/bin/omacosy-browser"
 link "$REPO_DIR/bin/omacosy-open" "$HOME/.local/bin/omacosy-open"
 link "$REPO_DIR/bin/omacosy-cycle" "$HOME/.local/bin/omacosy-cycle"
-# after the links: at startup the bar finds wm/<id>/ through omacosy-wm
-launchctl unload "$HOME/Library/LaunchAgents/com.omacosy.bar.plist" 2>/dev/null || true
-launchctl load "$HOME/Library/LaunchAgents/com.omacosy.bar.plist"
 
 # --- 3. omarchy theme convention -------------------------------------------
 # Canonical theme state lives at ~/.config/omarchy/current/theme (what the

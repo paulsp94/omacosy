@@ -3535,8 +3535,10 @@ func omniWorkspaceBarEvent(_ line: Data) {
 }
 
 // --- adapter fast path ------------------------------------------------------
-func adapterEvent(_ line: Data) {
-    guard apply(adapterSnapshot(line)) else { return }
+func adapterEvent(_ s: Snapshot) {
+    // the manager can take longer to get ready than reconcile keeps asking
+    if anyUnresolved(), !s.perMonitor.isEmpty { reconcile("adapter", restart: false) }
+    guard apply(s) else { return }
     repaint()
     kickVisibility()
 }
@@ -3583,8 +3585,9 @@ func startWatch() {
         var first = true
         spawnWatch(bin, ["subscribe"]) { line in
             // a new stream may come from a restarted manager, which forgot the strip
-            if first { first = false; reserveBarStrip() }
-            adapterEvent(line)
+            let s = adapterSnapshot(line)
+            if first, !s.perMonitor.isEmpty { first = false; reserveBarStrip() }
+            adapterEvent(s)
         }
     }
 }

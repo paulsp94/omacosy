@@ -4,6 +4,8 @@
 # Reference: https://github.com/qeude/Defi/blob/main/CONFIGURATION.md
 # Super = Caps Lock, remapped by Karabiner to cmd+ctrl+alt.
 mod = "cmd+ctrl+alt"
+# Super+Shift+S would hide a window, and Super+S, which shows it again, is used below
+disabled_keys = ["mod-shift-s"]
 # Super is held for every chord here, so the sheet opens on Super+K instead
 show_cheatsheet_on_modifier_hold = false
 

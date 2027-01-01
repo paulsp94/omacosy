@@ -45,6 +45,9 @@ case "$hook" in
     ;;
 
   start)
+    # A re-run leaves the login item alone: enabling one that was turned off
+    # in System Settings opens System Settings.
+    config_is_ours && pgrep -qx defi-daemon && exit 0
     seed_config || { echo "could not write $CONFIG" >&2; exit 1; }
     pgrep -qx defi-daemon || "$D" service start >/dev/null || exit 1
     "$D" service enable >/dev/null 2>&1 \

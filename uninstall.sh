@@ -28,12 +28,14 @@ backup "$HOME/.config/omacosy" config-omacosy
 backup "$HOME/.local/state/omacosy" state-omacosy
 backup "$HOME/.config/karabiner/karabiner.json" karabiner.json
 backup "$REPO_DIR/config/apps.local.conf" apps.local.conf
+DEFI_CONFIG="$HOME/.config/defi/config.toml"
+have "copied-config $DEFI_CONFIG" && backup "$DEFI_CONFIG" defi-config.toml
 
 # --- 1. Stop the stack ------------------------------------------------------
 # Quitting the window manager restores windows it was managing —
 # whichever of the two is running (the OmniWM trial branch may have
 # either live; pkill backstops OmniWM's quit handler).
-log "Stopping AeroSpace/OmniWM, the bar, borders"
+log "Stopping AeroSpace/OmniWM/Defi, the bar, borders"
 # omacosy's own permission entries go while the bundles still exist:
 # tccutil finds a bundle only through the app it names
 for id in com.omacosy.bar com.omacosy.gesture com.omacosy.ffm; do
@@ -42,6 +44,8 @@ done
 osascript -e 'quit app "AeroSpace"' 2>/dev/null || true
 osascript -e 'quit app "OmniWM"' 2>/dev/null || true
 pkill -f OmniWM.app 2>/dev/null || true
+# a Defi that omacosy never configured is not ours to stop
+have "copied-config $DEFI_CONFIG" && "$REPO_DIR/wm/defi/lifecycle.sh" stop
 osascript -e 'quit app "Karabiner-Elements"' 2>/dev/null || true
 launchctl unload "$HOME/Library/LaunchAgents/com.omacosy.borders.plist" 2>/dev/null || true
 rm -f "$HOME/Library/LaunchAgents/com.omacosy.borders.plist" "$HOME/.local/bin/omacosy-borders"
@@ -198,6 +202,7 @@ restore "$HOME/.zshrc"
 restore "$HOME/.config/starship.toml"
 restore "$HOME/.config/aerospace"
 restore "$HOME/.config/omniwm"
+restore "$DEFI_CONFIG"
 restore "$HOME/.config/ghostty"
 
 # --- ~/.zshrc.local ---------------------------------------------------------

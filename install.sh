@@ -8,12 +8,15 @@ REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 log() { printf '\033[1;34m==>\033[0m %s\n' "$*"; }
 
 usage() {
-  cat <<'EOF'
-usage: ./install.sh [--aerospace | --omniwm] [--yazi | --yazi-full]
+  local wms
+  wms="$(cd "$REPO_DIR/wm" 2>/dev/null && ls -1 | tr '\n' '|' | sed 's/|$//')"
+  cat <<EOF
+usage: ./install.sh [--wm <${wms:-aerospace|omniwm}>] [--aerospace | --omniwm] [--yazi | --yazi-full]
 
   (no option)   keep the window manager this Mac runs; AeroSpace on a new Mac
-  --aerospace   install and run AeroSpace
-  --omniwm      install and run OmniWM; AeroSpace is not installed
+  --wm <name>   install and run a registered window manager from wm/<name>/
+  --aerospace   shorthand for --wm aerospace
+  --omniwm      shorthand for --wm omniwm
   --yazi        also install yazi, a file manager on Super+Shift+Y, with the
                 helpers it previews and searches with (fd, poppler, resvg,
                 sevenzip)
@@ -22,24 +25,36 @@ usage: ./install.sh [--aerospace | --omniwm] [--yazi | --yazi-full]
                 Both are off by default; uninstall.sh removes what they
                 added.
 
-The other window manager installs on first use:
-  omacosy-wm-switch omniwm | aerospace
+Any other registered window manager installs on first use:
+  omacosy-wm-switch <${wms:-aerospace|omniwm}>
 EOF
 }
 
 WM_FLAG=
 WITH_YAZI=0
 YAZI_FULL=0
-for arg in "$@"; do
-  case "$arg" in
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --wm)
+      shift
+      WM_FLAG="${1:-}"
+      [ -n "$WM_FLAG" ] || { printf 'install.sh: --wm requires a name\n\n' >&2; usage >&2; exit 2; }
+      ;;
+    --wm=*) WM_FLAG="${1#--wm=}" ;;
     --aerospace) WM_FLAG=aerospace ;;
     --omniwm) WM_FLAG=omniwm ;;
     --yazi) WITH_YAZI=1 ;;
     --yazi-full) WITH_YAZI=1; YAZI_FULL=1 ;;
     -h | --help) usage; exit 0 ;;
-    *) printf 'install.sh: unknown option: %s\n\n' "$arg" >&2; usage >&2; exit 2 ;;
+    *) printf 'install.sh: unknown option: %s\n\n' "$1" >&2; usage >&2; exit 2 ;;
   esac
+  shift
 done
+if [ -n "$WM_FLAG" ] && [ ! -f "$REPO_DIR/wm/$WM_FLAG/manifest.sh" ]; then
+  printf 'install.sh: unknown window manager: %s (expected one of: %s)\n' \
+    "$WM_FLAG" "$(ls -1 "$REPO_DIR/wm" | tr '\n' ' ')" >&2
+  exit 2
+fi
 
 # --- 0. Manifest: record what THIS machine gains ----------------------------
 # uninstall.sh removes only what is recorded here, so tools and settings
@@ -79,15 +94,18 @@ esac
 # A flag overrides both, and the login item then keeps it for re-runs.
 WM=aerospace
 if [ -n "$WM_FLAG" ]; then
-  WM=$WM_FLAG
+  WM="$WM_FLAG"
   log "Window manager: $WM (from the command line)"
-elif [ -d /Applications/OmniWM.app ]; then
-  if "$HOME/.local/bin/omacosy-omni" active >/dev/null 2>&1 \
-     || osascript -e 'tell application "System Events" to exists login item "OmniWM"' 2>/dev/null | grep -qx true; then
-    WM=omniwm
-    log "OmniWM is this machine's window manager: keeping it"
+else
+  detected="$("$REPO_DIR/bin/omacosy-wm" active --configured 2>/dev/null || echo aerospace)"
+  if [ -f "$REPO_DIR/wm/$detected/manifest.sh" ]; then
+    WM="$detected"
+    [ "$WM" != aerospace ] && log "$WM is this machine's window manager: keeping it"
   fi
 fi
+# Load selected WM manifest (WM_NAME, WM_GESTURE_CONFIG, CAP_*, etc.)
+# shellcheck disable=SC1090
+. "$REPO_DIR/wm/$WM/manifest.sh"
 
 # --- 1. Homebrew ------------------------------------------------------------
 if ! command -v brew >/dev/null 2>&1; then
@@ -732,6 +750,7 @@ link "$REPO_DIR/bin/omacosy-ws-collapse" "$HOME/.local/bin/omacosy-ws-collapse"
 link "$REPO_DIR/bin/omacosy-update" "$HOME/.local/bin/omacosy-update"
 link "$REPO_DIR/bin/omacosy-weather" "$HOME/.local/bin/omacosy-weather"
 link "$REPO_DIR/bin/omacosy-spawn" "$HOME/.local/bin/omacosy-spawn"
+link "$REPO_DIR/bin/omacosy-wm" "$HOME/.local/bin/omacosy-wm"
 link "$REPO_DIR/bin/omacosy-wm-switch" "$HOME/.local/bin/omacosy-wm-switch"
 link "$REPO_DIR/bin/omacosy-karabiner-omniwm" "$HOME/.local/bin/omacosy-karabiner-omniwm"
 link "$REPO_DIR/bin/omacosy-layout" "$HOME/.local/bin/omacosy-layout"
@@ -790,8 +809,8 @@ fi
 GESTURE_APP="$HOME/.local/share/omacosy/omacosy-gesture.app"
 GESTURE_BIN="$GESTURE_APP/Contents/MacOS/omacosy-gesture"
 mkdir -p "$HOME/.config/omacosy"
-if [ "$WM" = omniwm ]; then
-  cp "$REPO_DIR/config/gesture/config.omniwm.json" "$HOME/.config/omacosy/gesture.json"
+if [ -n "${WM_GESTURE_CONFIG:-}" ] && [ -f "$REPO_DIR/$WM_GESTURE_CONFIG" ]; then
+  cp "$REPO_DIR/$WM_GESTURE_CONFIG" "$HOME/.config/omacosy/gesture.json"
 else
   cp "$REPO_DIR/config/gesture/config.json" "$HOME/.config/omacosy/gesture.json"
 fi
@@ -883,35 +902,16 @@ fi
 # --- 7. Services ------------------------------------------------------------
 
 
-# install.sh never hands a running session from one window manager to the
-# other itself — a half-configured switch once stranded the user on one
-# workspace with no way back. A flag that names the manager NOT running
-# calls the dead-man-guarded step instead:
-#
-#   omacosy-wm-switch omniwm      # snapshot, check, auto-revert
-#   omacosy-wm-switch aerospace   # the way back
-if [ "$WM" = omniwm ] && pgrep -x AeroSpace >/dev/null; then
-  "$HOME/.local/bin/omacosy-wm-switch" omniwm \
-    || log "WARNING: still on AeroSpace; retry with: omacosy-wm-switch omniwm"
-elif [ "$WM" = aerospace ] && pgrep -x OmniWM >/dev/null; then
-  "$HOME/.local/bin/omacosy-wm-switch" aerospace \
-    || log "WARNING: still on OmniWM; retry with: omacosy-wm-switch aerospace"
-elif [ "$WM" = omniwm ]; then
-  log "Starting OmniWM (switch to AeroSpace with: omacosy-wm-switch aerospace)"
-  open -a OmniWM || log "WARNING: OmniWM is not installed; see the brew bundle output above"
-  # the login item starts OmniWM at login and marks it as the choice
-  osascript -e 'tell application "System Events"
-    if not (exists login item "OmniWM") then make new login item at end with properties {path:"/Applications/OmniWM.app", hidden:false}
-  end tell' >/dev/null 2>&1 || true
-  # karabiner.json was copied from the repo above, which dropped the
-  # rules for the chords that run commands: OmniWM's hotkeys cannot
-  "$HOME/.local/bin/omacosy-karabiner-omniwm" install >/dev/null 2>&1 \
-    || log "WARNING: could not restore the OmniWM chords; run: omacosy-karabiner-omniwm install"
+# Hand over cleanly if a DIFFERENT WM is currently running; otherwise start $WM.
+RUNNING_WM="$("$REPO_DIR/bin/omacosy-wm" active 2>/dev/null || true)"
+if [ -n "$RUNNING_WM" ] && [ "$RUNNING_WM" != "$WM" ]; then
+  "$HOME/.local/bin/omacosy-wm-switch" "$WM" \
+    || log "WARNING: still on $RUNNING_WM; retry with: omacosy-wm-switch $WM"
 else
-  log "Starting AeroSpace (switch to OmniWM with: omacosy-wm-switch omniwm)"
-  open -a AeroSpace || log "WARNING: AeroSpace is not installed; see the brew bundle output above"
-  sleep 1
-  "$(command -v aerospace || echo /opt/homebrew/bin/aerospace)" reload-config 2>/dev/null || true
+  log "Starting $WM_NAME (switch WMs any time with: omacosy-wm-switch <name>)"
+  "$REPO_DIR/bin/omacosy-wm" lifecycle "$WM" start \
+    || log "WARNING: $WM_NAME failed to start; see the brew bundle output above"
+  printf '%s\n' "$WM" > "$STATE_DIR/active-wm"
 fi
 
 # The remapping runs in launchd-managed services; the app itself is only
@@ -925,11 +925,7 @@ else
   open -a Karabiner-Elements
 fi
 
-if [ "$WM" = omniwm ]; then
-  GRANT="Grant OmniWM      System Settings -> Privacy & Security -> Accessibility"
-else
-  GRANT="Grant AeroSpace   System Settings -> Privacy & Security -> Accessibility"
-fi
+GRANT="Grant $WM_NAME   System Settings -> Privacy & Security -> Accessibility"
 cat <<EOF
 
 Done. One-time macOS steps if this is a fresh machine:

@@ -1,111 +1,24 @@
 #!/usr/bin/env bash
-# Monitor-aware workspace slots: each display owns nine workspaces
-# (main: 1-9, secondary: 11-19 — same LAST digit = same slot). Super+N
-# acts on the focused monitor's slot N, omarchy-style.
+# Monitor-aware workspace slots: delegates to the active WM adapter via
+# omacosy-wm. Stock /bin/bash 3.2 compatible.
 set -euo pipefail
-A="$(command -v aerospace || echo /opt/homebrew/bin/aerospace)"
+export PATH="/opt/homebrew/bin:$PATH"
+
+WM_BIN="${HOME}/.local/bin/omacosy-wm"
+[ -x "$WM_BIN" ] || WM_BIN="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/omacosy-wm"
+
 slot="${1:-}"
 op="${2:-switch}"
 
-# A hotkey IS user intent: stamp it for omacosy-focus-guard, as the
-# swipe daemon does. The guard runs while aerospace is still handling
-# the hotkey, sometimes before macOS has recorded the keyDown, so
-# `input-age` read stale and the switch was bounced as an app yank.
+# A hotkey IS user intent: stamp it for omacosy-focus-guard.
 : > "/tmp/omacosy-user-intent-$(id -u)"
 
-pick() { # monitor-id, slot -> that monitor's workspace ending in slot
-  "$A" list-workspaces --monitor "$1" \
-    | awk -v s="$2" 'substr($0, length($0)) == s { print; exit }'
-}
-
-# A window moved between two HIDDEN workspaces changes nothing on
-# screen, so the window server has no event to give the bar and its
-# workspace icons would sit stale. Builtin redirect, no extra process.
-moved() { : > /tmp/omacosy-bar-moved; }
-
-# OmniWM path: its switch-workspace / move-to-workspace already act on
-# the focused monitor's numeric slot (per-monitor workspace model — no
-# 11-19 twin math needed), so those route through omniwmctl. throw and
-# throw-all have no slot-twin IPC equivalent — they stand down. `|| true`
-# because IPC may be off; a dead key beats error spam on every press.
-# a live OmniWM answers its socket in ~3 ms; pgrep -f scanned every
-# process for 31 ms per call, and a stale socket after a crash cannot
-# fool a real request the way a file test could
-wm_is_omniwm() { "$HOME/.local/bin/omacosy-omni" active >/dev/null 2>&1; }
-if wm_is_omniwm; then
-  # everything goes through omacosy-omni — a held-socket C client that
-  # launches in ~3 ms where omniwmctl needs ~10 ms and the old
-  # shell-and-python cycle needed ~80 ms. The slot-scoped cycle (1-9
-  # stays in 1-9, guests in guests, wrapping) lives in helper/gesture/
-  # omniwm.c, shared with the gesture daemon, so a swipe and Super+Tab
-  # cannot disagree. No bar poke: the bar follows OmniWM's
-  # workspace-bar channel, which fires for empties too.
-  OMNI="$HOME/.local/bin/omacosy-omni"
-  case "$slot" in next | prev) op="$slot" ;; esac
-  case "$op" in
-    switch) "$OMNI" command switch-workspace "{\"workspaceNumber\":$slot}" >/dev/null 2>&1 || true ;;
-    move) "$OMNI" command move-to-workspace "{\"workspaceNumber\":$slot}" >/dev/null 2>&1 || true ;;
-    next | prev)
-      r="$("$OMNI" "$op" 2>&1)" || true
-      echo "$(date +%T) op=$op resp='$(echo "$r" | head -c 120)'" >> /tmp/omacosy-ws.log ;;
-  esac
-  exit 0
-fi
-
-mon="$("$A" list-monitors --focused --format '%{monitor-id}')"
+case "$slot" in next | prev) op="$slot" ;; esac
 case "$op" in
-  switch)
-    ws="$(pick "$mon" "$slot")"
-    [ -n "$ws" ] && "$A" workspace "$ws"
-    ;;
-  move)
-    ws="$(pick "$mon" "$slot")"
-    [ -n "$ws" ] && { "$A" move-node-to-workspace --focus-follows-window "$ws"; moved; }
-    ;;
-  next | prev) # cycle within the workspaces that BELONG to this monitor
-    # `aerospace workspace next` walks every workspace on the machine, so
-    # it hops monitors. Its own monitor set is not enough either: on ONE
-    # display the force-assignment parks the 11-19 guests here too, and
-    # cycling wandered into them (prev from 1 landed on 19). Docked, a
-    # monitor's set IS its own; undocked, only the primary 1-9 are home.
-    cur="$("$A" list-workspaces --focused)"
-    nmon="$("$A" list-monitors | wc -l | tr -d ' ')"
-    if [ "$nmon" = 1 ]; then
-      all="$("$A" list-workspaces --monitor "$mon" | grep -E '^[0-9]$' | tr '\n' ' ')"
-    else
-      all="$("$A" list-workspaces --monitor "$mon" | tr '\n' ' ')"
-    fi
-    target="$(printf '%s\n' $all | awk -v cur="$cur" -v dir="$op" '
-      { ws[NR] = $0 }
-      END {
-        if (NR == 0) exit
-        at = 0
-        for (i = 1; i <= NR; i++) if (ws[i] == cur) at = i
-        if (at == 0) { print (dir == "prev" ? ws[NR] : ws[1]); exit }
-        i = (dir == "prev") ? (at == 1 ? NR : at - 1) : (at == NR ? 1 : at + 1)
-        print ws[i]
-      }')"
-    [ -n "$target" ] && "$A" workspace "$target"
-    ;;
-  throw-all) # EVERY window of the focused workspace to the twin slot
-    cur="$("$A" list-workspaces --focused)"
-    s="${cur: -1}"
-    other="$("$A" list-monitors --format '%{monitor-id}' | grep -vx "$mon" | head -1 || true)"
-    [ -n "$other" ] || exit 0
-    ws="$(pick "$other" "$s")"
-    [ -n "$ws" ] || exit 0
-    "$A" list-windows --workspace "$cur" --format '%{window-id}' | while read -r wid; do
-      [ -n "$wid" ] && "$A" move-node-to-workspace --window-id "$wid" "$ws"
-    done
-    moved
-    "$A" workspace "$ws"
-    ;;
-  throw) # focused WINDOW to the same slot on the other monitor
-    cur="$("$A" list-workspaces --focused)"
-    s="${cur: -1}"
-    other="$("$A" list-monitors --format '%{monitor-id}' | grep -vx "$mon" | head -1 || true)"
-    [ -n "$other" ] || exit 0
-    ws="$(pick "$other" "$s")"
-    [ -n "$ws" ] && { "$A" move-node-to-workspace --focus-follows-window "$ws"; moved; }
-    ;;
+  switch)        "$WM_BIN" switch "$slot" || true ;;
+  move)          "$WM_BIN" move "$slot" || true ;;
+  next | prev)   "$WM_BIN" cycle "$op" || true ;;
+  throw)         "$WM_BIN" throw || true ;;
+  throw-all)     "$WM_BIN" throw-all || true ;;
+  *)             echo "usage: omacosy-ws <1-9> [switch|move] | next | prev | throw | throw-all" >&2; exit 2 ;;
 esac

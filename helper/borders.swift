@@ -281,21 +281,50 @@ func safeTop(for d: CGRect) -> CGFloat {
 // gap bug is fixed, OmniWM mode keeps ring and strip, accepting ring
 // overlap on a true fullscreen window.
 
-// Cached for 0.5s: the lookup walks every running app (0.36ms) and runs
-// twice per tick, which adds up across a drag.
-var omniwmCached = false
-var omniwmCheckedAt = Date.distantPast
-func omniwmActive() -> Bool {
-    if Date().timeIntervalSince(omniwmCheckedAt) < 0.5 { return omniwmCached }
-    omniwmCheckedAt = Date()
-    omniwmCached = NSWorkspace.shared.runningApplications.contains {
-        $0.bundleIdentifier == "com.barut.OmniWM"
+// Discover every registered WM whose manifest declares CAP_OWN_BORDERS=true
+// (e.g. OmniWM) by reading wm/*/manifest.sh once at startup. Cached for 0.5s:
+// the lookup walks running apps and runs twice per tick.
+let ownBordersBundleIDs: Set<String> = {
+    var ids: Set<String> = ["com.barut.OmniWM"]
+    let wmBin = URL(fileURLWithPath: "\(NSHomeDirectory())/.local/bin/omacosy-wm")
+        .resolvingSymlinksInPath()
+    let wmDir = wmBin.deletingLastPathComponent().deletingLastPathComponent()
+        .appendingPathComponent("wm")
+    guard let entries = try? FileManager.default.contentsOfDirectory(
+        at: wmDir, includingPropertiesForKeys: nil) else { return ids }
+    for dir in entries {
+        let m = dir.appendingPathComponent("manifest.sh")
+        guard let text = try? String(contentsOf: m, encoding: .utf8) else { continue }
+        var bid = ""
+        var owns = false
+        for raw in text.split(separator: "\n") {
+            let line = raw.trimmingCharacters(in: .whitespaces)
+            if line.hasPrefix("WM_BUNDLE_ID=") {
+                bid = String(line.dropFirst("WM_BUNDLE_ID=".count))
+                    .trimmingCharacters(in: CharacterSet(charactersIn: "\"' "))
+            } else if line == "CAP_OWN_BORDERS=true" {
+                owns = true
+            }
+        }
+        if owns, !bid.isEmpty { ids.insert(bid) }
     }
-    return omniwmCached
+    return ids
+}()
+
+var wmOwnBordersCached = false
+var wmOwnBordersCheckedAt = Date.distantPast
+func wmOwnsBorders() -> Bool {
+    if Date().timeIntervalSince(wmOwnBordersCheckedAt) < 0.5 { return wmOwnBordersCached }
+    wmOwnBordersCheckedAt = Date()
+    wmOwnBordersCached = NSWorkspace.shared.runningApplications.contains {
+        if let bid = $0.bundleIdentifier { return ownBordersBundleIDs.contains(bid) }
+        return false
+    }
+    return wmOwnBordersCached
 }
 
 func isFullscreen(_ r: CGRect) -> Bool {
-    if omniwmActive() { return false }
+    if wmOwnsBorders() { return false }
     var ids = [CGDirectDisplayID](repeating: 0, count: 8)
     var n: UInt32 = 0
     guard CGGetActiveDisplayList(8, &ids, &n) == .success else { return false }
@@ -538,8 +567,8 @@ func tick() {
     // outside-stroked ring clips — tiles touch the edges there (the
     // 0.6.3 outer-gap bug). The daemon stays resident so switching
     // back to AeroSpace needs no restart.
-    if omniwmActive() {
-        hideRing("omniwm")
+    if wmOwnsBorders() {
+        hideRing("wm-own-borders")
         syncShroud(nil)
         return
     }

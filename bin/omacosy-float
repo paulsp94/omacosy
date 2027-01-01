@@ -1,47 +1,10 @@
 #!/usr/bin/env bash
-# omacosy-float — surface the floating windows of the focused workspace.
-#
-# Floating windows sink behind tiles and there is no fixing that from up
-# here: macOS orders windows per APP, not per window, so a float can only
-# sit above another app's window while its own app is frontmost. Pinning
-# it would mean rewriting the window's level through a private SkyLight
-# call, which needs SIP disabled — not a trade this project makes.
-#
-# So retrieval replaces persistence: each press focuses the next float on
-# the workspace, wrapping, and brings the cursor with it. The cursor move
-# is not a nicety — focus-follows-mouse would hand focus straight back to
-# whatever tile the pointer was still resting on.
+# omacosy-float — surface floating windows on the focused workspace.
+# Delegates to the active WM adapter via omacosy-wm.
 set -uo pipefail
+export PATH="/opt/homebrew/bin:$PATH"
 
-# The float walk below is aerospace CLI end to end, and OmniWM raises
-# floats natively (raise-all-floating-windows) — stand down.
-# a live OmniWM answers its socket in ~3 ms; pgrep -f scanned every
-# process for 31 ms per call, and a stale socket after a crash cannot
-# fool a real request the way a file test could
-wm_is_omniwm() { "$HOME/.local/bin/omacosy-omni" active >/dev/null 2>&1; }
-wm_is_omniwm && exit 0
+WM_BIN="${HOME}/.local/bin/omacosy-wm"
+[ -x "$WM_BIN" ] || WM_BIN="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/omacosy-wm"
 
-A="$(command -v aerospace || echo /opt/homebrew/bin/aerospace)"
-
-FLOATS="$("$A" list-windows --workspace focused --format '%{window-id}|%{window-layout}' 2>/dev/null |
-  awk -F'|' '$2 == "floating" { print $1 }')"
-[ -n "$FLOATS" ] || exit 0
-
-CURRENT="$("$A" list-windows --focused --format '%{window-id}' 2>/dev/null || true)"
-
-# the one after the focused float, or the first when focus is on a tile
-first=""
-armed=0
-next=""
-for id in $FLOATS; do
-  [ -n "$first" ] || first="$id"
-  if [ "$armed" = 1 ]; then
-    next="$id"
-    break
-  fi
-  [ "$id" = "$CURRENT" ] && armed=1
-done
-[ -n "$next" ] || next="$first"
-
-"$A" focus --window-id "$next" || exit 0
-"$A" move-mouse window-lazy-center >/dev/null 2>&1 || true
+exec "$WM_BIN" surface-float

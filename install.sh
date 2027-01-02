@@ -378,7 +378,17 @@ link "$REPO_DIR/config/aerospace"    "$HOME/.config/aerospace"
 # settings there survive
 link "$REPO_DIR/config/ghostty"      "$HOME/.config/ghostty"
 # OmniWM trial (this branch): settings are Luau since 0.9, live-reloaded
-link "$REPO_DIR/config/omniwm"       "$HOME/.config/omniwm"
+# OmniWM and theme-set both write to them, so the live file is a copy of the
+# template that git ignores, made once. A copied directory is kept for the same
+# reason: link() would replace it, and every edit in it, on each run.
+OMNIWM_DIR="$HOME/.config/omniwm"
+if [ "$LINK_MODE" != copy ] || [ ! -d "$OMNIWM_DIR" ] || ! have "copied-config $OMNIWM_DIR"; then
+  link "$REPO_DIR/config/omniwm" "$OMNIWM_DIR"
+fi
+if [ ! -e "$OMNIWM_DIR/settings.toml" ] && [ ! -e "$OMNIWM_DIR/settings.luau" ]; then
+  cp "$REPO_DIR/config/omniwm/settings.template.toml" "$OMNIWM_DIR/settings.toml"
+  "$REPO_DIR/wm/omniwm/lifecycle.sh" apply-theme "$HOME/.config/omarchy/current/theme"
+fi
 
 # Karabiner is COPIED, not symlinked: its background services can't read
 # configs living under ~/Documents (TCC folder protection) without Full

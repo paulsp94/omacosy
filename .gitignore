@@ -13,7 +13,6 @@ config/aerospace/aerospace.toml
 # this repo ships, so a new OmniWM release cannot dirty the tree.
 #
 # Ignored files are expendable: a pull may replace them with no warning, and the
-# omacosy-update note about untracked files no longer covers them. When #43 ships
-# a settings template, add it to the allow-list below.
+# omacosy-update note about untracked files no longer covers them.
 config/omniwm/*
-!config/omniwm/settings.toml
+!config/omniwm/settings.template.toml

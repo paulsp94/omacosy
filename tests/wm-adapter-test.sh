@@ -58,8 +58,8 @@ for wm in $wms; do
   # Validate required manifest keys in a subshell
   (
     WM_ID="" WM_NAME="" WM_BUNDLE_ID="" WM_APP_PATH=""
-    CAP_OWN_BORDERS="" CAP_OWN_FFM="" CAP_OWN_BAR="" CAP_EXEC_HOTKEYS=""
-    CAP_PER_MONITOR_SLOTS="" CAP_WINDOW_MOVE_BY_ID="" CAP_PRESELECT="" CAP_EVENT_STREAM=""
+    CAP_OWN_BORDERS="" CAP_OWN_FFM="" CAP_OWN_GESTURES="" CAP_OWN_BAR="" CAP_EXEC_HOTKEYS=""
+    CAP_PER_MONITOR_SLOTS="" CAP_WINDOW_MOVE_BY_ID="" CAP_SPLIT_HINT="" CAP_PRESELECT="" CAP_EVENT_STREAM=""
     # shellcheck disable=SC1090
     . "$dir/manifest.sh"
     [ "$WM_ID" = "$wm" ] || exit 10
@@ -69,14 +69,17 @@ for wm in $wms; do
   ) && ok "$wm: required manifest metadata" || err "$wm: missing/invalid manifest metadata"
 
   # Validate capability booleans
+  unset CAP_OWN_GESTURES CAP_SPLIT_HINT
   # shellcheck disable=SC1090
   . "$dir/manifest.sh"
   check_bool CAP_OWN_BORDERS "${CAP_OWN_BORDERS:-}" "$wm"
   check_bool CAP_OWN_FFM "${CAP_OWN_FFM:-}" "$wm"
+  check_bool CAP_OWN_GESTURES "${CAP_OWN_GESTURES:-}" "$wm"
   check_bool CAP_OWN_BAR "${CAP_OWN_BAR:-}" "$wm"
   check_bool CAP_EXEC_HOTKEYS "${CAP_EXEC_HOTKEYS:-}" "$wm"
   check_bool CAP_PER_MONITOR_SLOTS "${CAP_PER_MONITOR_SLOTS:-}" "$wm"
   check_bool CAP_WINDOW_MOVE_BY_ID "${CAP_WINDOW_MOVE_BY_ID:-}" "$wm"
+  check_bool CAP_SPLIT_HINT "${CAP_SPLIT_HINT:-}" "$wm"
   check_bool CAP_PRESELECT "${CAP_PRESELECT:-}" "$wm"
   check_bool CAP_EVENT_STREAM "${CAP_EVENT_STREAM:-}" "$wm"
 

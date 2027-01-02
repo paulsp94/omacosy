@@ -133,6 +133,7 @@ WM_BIN="${HOME}/.local/bin/omacosy-wm"
 # Detected once: through the router, every verb would detect it again.
 ADAPTER="$("$WM_BIN" adapter 2>/dev/null || true)"
 CAP_PRESELECT=false
+CAP_SPLIT_HINT=false
 # shellcheck disable=SC1090,SC1091
 [ -z "$ADAPTER" ] || . "${ADAPTER%/*}/manifest.sh"
 if [ "$CAP_PRESELECT" = true ]; then
@@ -162,6 +163,13 @@ if [ "$CAP_PRESELECT" = true ]; then
   wait "$waiter" 2>/dev/null || true
   wait "$settler" 2>/dev/null || true
   exit 0
+fi
+
+# Only AeroSpace runs the split hint. Under any other WM nothing would ever
+# stamp the state file, and each spawn would hold the lock for the full wait.
+if [ -n "$ADAPTER" ] && [ "$CAP_SPLIT_HINT" != true ]; then
+  "${SPAWN[@]}"
+  exit
 fi
 
 STATE="/tmp/omacosy-split-state-$(id -u)"

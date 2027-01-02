@@ -13,9 +13,11 @@ WM_GESTURE_CONFIG="config/gesture/config.omniwm.json"
 # Capabilities
 CAP_OWN_BORDERS=true
 CAP_OWN_FFM=true
+CAP_OWN_GESTURES=false
 CAP_OWN_BAR=false
 CAP_EXEC_HOTKEYS=false
 CAP_PER_MONITOR_SLOTS=true
 CAP_WINDOW_MOVE_BY_ID=true
+CAP_SPLIT_HINT=false
 CAP_PRESELECT=true
 CAP_EVENT_STREAM=true

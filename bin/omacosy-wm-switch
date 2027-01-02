@@ -101,6 +101,7 @@ sync_helpers_for() { # wm-id
   else
     launchctl load "$HOME/Library/LaunchAgents/com.omacosy.ffm.plist" 2>/dev/null || true
   fi
+  "$WM_BIN" gesture-agent "$wm" || return 0
   if [ -n "$WM_GESTURE_CONFIG" ] && [ -f "$REPO/$WM_GESTURE_CONFIG" ]; then
     cp "$REPO/$WM_GESTURE_CONFIG" "$HOME/.config/omacosy/gesture.json" 2>/dev/null || true
   fi

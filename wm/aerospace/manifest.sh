@@ -13,9 +13,11 @@ WM_GESTURE_CONFIG="config/gesture/config.json"
 # Capabilities
 CAP_OWN_BORDERS=false
 CAP_OWN_FFM=false
+CAP_OWN_GESTURES=false
 CAP_OWN_BAR=false
 CAP_EXEC_HOTKEYS=true
 CAP_PER_MONITOR_SLOTS=false
 CAP_WINDOW_MOVE_BY_ID=true
+CAP_SPLIT_HINT=true
 CAP_PRESELECT=false
 CAP_EVENT_STREAM=false

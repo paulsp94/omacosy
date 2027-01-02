@@ -89,6 +89,8 @@ rmdir "$HOME/.config/omacosy" 2>/dev/null || true
 # omacosy-gesture (and the aerospace-swipe era before it: its agent,
 # and its clone ONLY if we made it — a pre-existing install stays)
 launchctl unload "$HOME/Library/LaunchAgents/com.omacosy.gesture.plist" 2>/dev/null || true
+# a WM with its own swipes had it disabled, which outlives the plist
+launchctl enable "gui/$(id -u)/com.omacosy.gesture" 2>/dev/null || true
 rm -f "$HOME/Library/LaunchAgents/com.omacosy.gesture.plist"
 rm -rf "$HOME/.local/share/omacosy/omacosy-gesture.app"
 rm -f "$HOME/.local/bin/omacosy-omni"

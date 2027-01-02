@@ -4,6 +4,8 @@
 
 Adding a new window manager should require **one new directory (`wm/<id>/`)** and a default config — without modifying `Brewfile`, `install.sh`, `bin/omacosy-wm-switch`, `bin/omacosy-ws`, `bin/theme-set`, `helper/borders.swift`, `helper/ffm.swift`, or `helper/overview.swift`.
 
+One gap: `helper/bar.swift` still reads workspaces from AeroSpace and OmniWM only, and treats any other WM as AeroSpace.
+
 ---
 
 ## Architecture
@@ -41,17 +43,19 @@ WM_APP_PATH="/Applications/MyWM.app"
 WM_LOGIN_ITEM="MyWM"
 WM_BREW_TAP=""                         # optional Homebrew tap (empty if in homebrew/cask)
 WM_BREW_CASK="mywm"                    # Homebrew cask name (empty if installed in lifecycle.sh)
-WM_CONFIG_SRC="config/mywm"            # repo path to default config
-WM_CONFIG_TARGET="$HOME/.config/mywm"  # live config destination
+WM_CONFIG_SRC="config/mywm"            # repo path to default config (informational:
+WM_CONFIG_TARGET="$HOME/.config/mywm"  # nothing copies it, lifecycle.sh must seed it)
 WM_GESTURE_CONFIG="config/gesture/config.json"
 
 # Capabilities (must be literal "true" or "false")
 CAP_OWN_BORDERS=false      # true -> omacosy-borders parks itself automatically
 CAP_OWN_FFM=false          # true -> omacosy-ffm parks itself automatically
+CAP_OWN_GESTURES=false     # true -> omacosy-gesture is disabled, also after a login
 CAP_OWN_BAR=false          # true -> WM draws its own bar
 CAP_EXEC_HOTKEYS=true      # false -> WM cannot run shell commands from hotkeys
 CAP_PER_MONITOR_SLOTS=true # true -> WM natively maps 1-9 per display
 CAP_WINDOW_MOVE_BY_ID=true # true -> supports `adapter move-window <id> <ws>`
+CAP_SPLIT_HINT=false       # true -> WM runs `omacosy-helper split-hint` on focus change (AeroSpace)
 CAP_PRESELECT=false        # true -> supports `adapter preselect` + spawn wait verbs
 CAP_EVENT_STREAM=false     # true -> supports `adapter subscribe` NDJSON stream
 ```
@@ -109,6 +113,7 @@ Must be executable (`chmod +x`). Unimplemented optional verbs **must exit `126`*
 |---|---|
 | `is-installed` | Exit `0` if WM app/binary is installed |
 | `install` | Install the WM lazily (and append `brew-cask <cask>` to `~/.local/state/omacosy/manifest` so `uninstall.sh` removes it) |
+| `is-configured` | Optional: exit `0` if this WM is the one set to open at login, `1` if not. For a WM that registers itself (SMAppService), which the `WM_LOGIN_ITEM` check cannot see. Leave it out (any other status) to use that check |
 | `start` | Launch WM if it is not running (never restart it: `install.sh` and `omacosy-update` call this on a live session), add Login Item, and install any Karabiner exec chords if `CAP_EXEC_HOTKEYS=false` |
 | `stop` | Quit WM and wait for it to exit (`omacosy-wm-switch` calls this on the target too, for a fresh process), remove Login Item, and remove any Karabiner chords |
 | `pause` / `resume` | Used by `omacosy-toggle off` / `on` (disable keybinds or quit/relaunch) |

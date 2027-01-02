@@ -35,7 +35,10 @@ case "$mode" in
     fi
     own_ffm=0
     "$WM_BIN" cap own-ffm "$wm" 2>/dev/null && own_ffm=1 || true
+    own_gestures=0
+    "$WM_BIN" gesture-agent "$wm" || own_gestures=1
     for a in "${AGENTS[@]}"; do
+      if [ "$own_gestures" = 1 ] && [ "$a" = com.omacosy.gesture ]; then continue; fi
       if [ "$own_ffm" = 1 ] && [ "$a" = com.omacosy.ffm ]; then continue; fi
       launchctl bootstrap "gui/$UID_N" "$HOME/Library/LaunchAgents/$a.plist" 2>/dev/null || true
     done

@@ -12,14 +12,14 @@ Quick orientation for AI agents and contributors working in `omacosy`.
 |---|---|---|
 | **Contributing rules & doctrines** | `CONTRIBUTING.md` | **Read first.** Stock `/bin/bash` 3.2, single-file `swiftc` builds, events-over-polling, signing identity, manifest honesty. |
 | **WM adapter interface & PR guide** | `docs/wm-adapter.md` | How multi-WM support works and how to add a new WM. |
-| **WM adapters** | `wm/<id>/` | Each WM has `manifest.sh`, `adapter`, `lifecycle.sh`. Currently `wm/aerospace/` and `wm/omniwm/`. |
+| **WM adapters** | `wm/<id>/` | Each WM has `manifest.sh`, `adapter`, `lifecycle.sh`. Currently `wm/aerospace/`, `wm/defi/` and `wm/omniwm/`. |
 | **WM router & switcher** | `bin/omacosy-wm`, `bin/omacosy-wm-switch` | `omacosy-wm` detects active WM and dispatches verbs/capabilities/lifecycle. `omacosy-wm-switch <id>` handles lazy install + guarded handover. |
 | **Installer / Uninstaller** | `install.sh`, `uninstall.sh`, `Brewfile`, `macos-defaults.sh` | Idempotent; records everything added in `~/.local/state/omacosy/manifest`. |
 | **Workspace & app scripts** | `bin/omacosy-*` | `omacosy-ws`, `omacosy-spawn`, `omacosy-cycle`, `omacosy-float`, `omacosy-layout`, `omacosy-toggle`, `omacosy-ws-collapse`, `omacosy-focus-guard`. |
 | **Theming** | `bin/theme-set`, `themes/<name>/` | Swaps `~/.config/omarchy/current/theme`, updates wallpaper, Korren, Herdr, and calls `omacosy-wm apply-theme`. |
 | **Swift daemons** | `helper/` | Single-file `swiftc` builds: `bar.swift` (status bar + popups), `borders.swift` (focus ring + notch shroud), `ffm.swift` (focus-follows-mouse), `overview.swift` (workspace overview), `main.swift` (`omacosy-helper` CLI). |
 | **Trackpad gesture engine** | `helper/gesture/` | C/ObjC daemon (`omacosy-gesture`) + ~3 ms OmniWM C IPC client (`omacosy-omni` from `omniwm.c` + `omnicli.c`). |
-| **Default configs** | `config/` | `aerospace/`, `omniwm/`, `gesture/`, `karabiner/`, `borders.conf`, `apps.conf`. |
+| **Default configs** | `config/` | `aerospace/`, `defi/`, `omniwm/`, `gesture/`, `karabiner/`, `borders.conf`, `apps.conf`. |
 | **Tests** | `tests/` | Run `./tests/wm-adapter-test.sh` (`--live` for active WM checks). |
 | **Deep-dive docs** | `docs/` | `wm-adapter.md`, `omniwm-port.md`, `omniwm-capabilities-*.md`, `why-aerospace.md`, `probes/`. |
 

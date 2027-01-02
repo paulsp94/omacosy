@@ -121,6 +121,7 @@ fi
 # Homebrew >=6 refuses third-party taps until explicitly trusted
 brew trust nikitabobko/tap 2>/dev/null || true
 brew trust felixkratz/formulae 2>/dev/null || true
+[ -z "$WM_BREW_TAP" ] || brew trust "$WM_BREW_TAP" 2>/dev/null || true
 
 log "Installing packages (brew bundle)"
 PRE_FORMULAE="$(brew list --formula 2>/dev/null | sort)"
@@ -493,6 +494,8 @@ pkill -f "Karabiner-Menu|Karabiner-NotificationWindow" 2>/dev/null || true
 
 # theme scripts on PATH (aerospace's theme chord calls ~/.local/bin/theme-next)
 mkdir -p "$HOME/.local/bin"
+# before the daemons start: they find wm/<id>/ through this link, once
+link "$REPO_DIR/bin/omacosy-wm" "$HOME/.local/bin/omacosy-wm"
 
 # --- code signing -----------------------------------------------------------
 # macOS keeps each permission grant with a rule taken from the program's
@@ -760,7 +763,6 @@ link "$REPO_DIR/bin/omacosy-ws-collapse" "$HOME/.local/bin/omacosy-ws-collapse"
 link "$REPO_DIR/bin/omacosy-update" "$HOME/.local/bin/omacosy-update"
 link "$REPO_DIR/bin/omacosy-weather" "$HOME/.local/bin/omacosy-weather"
 link "$REPO_DIR/bin/omacosy-spawn" "$HOME/.local/bin/omacosy-spawn"
-link "$REPO_DIR/bin/omacosy-wm" "$HOME/.local/bin/omacosy-wm"
 link "$REPO_DIR/bin/omacosy-wm-switch" "$HOME/.local/bin/omacosy-wm-switch"
 link "$REPO_DIR/bin/omacosy-karabiner-omniwm" "$HOME/.local/bin/omacosy-karabiner-omniwm"
 link "$REPO_DIR/bin/omacosy-layout" "$HOME/.local/bin/omacosy-layout"

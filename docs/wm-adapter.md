@@ -2,9 +2,7 @@
 
 `omacosy` supports multiple macOS tiling window managers through a self-contained adapter directory under `wm/<id>/` and a thin router at `bin/omacosy-wm`.
 
-Adding a new window manager should require **one new directory (`wm/<id>/`)** and a default config — without modifying `Brewfile`, `install.sh`, `bin/omacosy-wm-switch`, `bin/omacosy-ws`, `bin/theme-set`, `helper/borders.swift`, `helper/ffm.swift`, or `helper/overview.swift`.
-
-One gap: `helper/bar.swift` still reads workspaces from AeroSpace and OmniWM only, and treats any other WM as AeroSpace.
+Adding a new window manager should require **one new directory (`wm/<id>/`)** and a default config — without modifying `Brewfile`, `install.sh`, `bin/omacosy-wm-switch`, `bin/omacosy-ws`, `bin/theme-set`, `helper/borders.swift`, `helper/ffm.swift`, `helper/overview.swift`, or `helper/bar.swift`.
 
 ---
 
@@ -15,12 +13,14 @@ omacosy scripts & daemons
   ├── bin/omacosy-ws, spawn, cycle, float, layout, toggle, theme-set
   ├── bin/omacosy-wm-switch, install.sh, Brewfile
   ├── helper/borders.swift, helper/ffm.swift   (reads CAP_OWN_* from wm/*/manifest.sh)
-  └── helper/overview.swift                    (uses omacosy-wm snapshot / focus-*)
+  ├── helper/overview.swift                    (uses omacosy-wm snapshot / focus-*)
+  └── helper/bar.swift                         (uses omacosy-wm subscribe / snapshot / focus-ws)
             │
             ▼
       bin/omacosy-wm   (detects active WM, reads manifest, dispatches)
             │
             ├── wm/aerospace/  (manifest.sh, adapter, lifecycle.sh)
+            ├── wm/defi/       (manifest.sh, adapter, lifecycle.sh)
             ├── wm/omniwm/     (manifest.sh, adapter, lifecycle.sh)
             └── wm/<your-wm>/  (manifest.sh, adapter, lifecycle.sh)
 ```
@@ -103,9 +103,17 @@ Must be executable (`chmod +x`). Unimplemented optional verbs **must exit `126`*
 }
 ```
 
+For the bar, a display `id` must be `display:<CGDirectDisplayID>`.
+
 #### Optional verbs (exit `126` if unsupported)
 
-`move-window <id> <ws>`, `throw`, `throw-all`, `cycle-windows [next|prev]`, `surface-float`, `resize <±N>`, `togglesplit`, `toggle-float`, `toggle-fullscreen`, `leave-fullscreen`, `preselect [mult]`, `window-count`, `focused-id`, `wait-window <count> <ms>`, `wait-settled <id> <ms>`, `subscribe` (NDJSON).
+`move-window <id> <ws>`, `throw`, `throw-all`, `cycle-windows [next|prev]`, `surface-float`, `resize <±N>`, `togglesplit`, `toggle-float`, `toggle-fullscreen`, `leave-fullscreen`, `preselect [mult]`, `window-count`, `focused-id`, `wait-window <count> <ms>`, `wait-settled <id> <ms>`, `subscribe`, `reserve-top <display-id> <points>`, `toggle-cheatsheet`.
+
+The bar needs `CAP_EVENT_STREAM=true` and these:
+
+- `subscribe` prints the `snapshot` JSON on one line, at once and then on every change.
+- `reserve-top` keeps windows out of the bar's strip on a display, named by its `snapshot` id. The bar calls it at startup and when displays change. Leave it out if your config reserves the strip.
+- `toggle-cheatsheet` shows the window manager's own list of bindings.
 
 ### 3. `wm/<id>/lifecycle.sh` (executable)
 
